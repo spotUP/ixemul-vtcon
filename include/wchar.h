@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #ifndef _WINT_T_DECLARED
 #define _WINT_T_DECLARED
@@ -20,5 +21,12 @@ typedef int wint_t;
 #ifndef WEOF
 #define WEOF ((wint_t)-1)
 #endif
+
+/* byte-wide stubs in libixcompat.a (compat/wide.c) */
+wint_t fgetwc(FILE *);
+wint_t getwc(FILE *);
+wint_t ungetwc(wint_t, FILE *);
+wint_t fputwc(wchar_t, FILE *);
+wint_t putwc(wchar_t, FILE *);
 
 #endif /* _WCHAR_H_ */
