@@ -6,7 +6,7 @@
 #include <libgen.h>
 
 char *
-basename(const char *path)
+basename(char *path)
 {
 	static char b[MAXPATHLEN];
 	const char *end, *start;
@@ -31,7 +31,7 @@ basename(const char *path)
 }
 
 char *
-dirname(const char *path)
+dirname(char *path)
 {
 	static char d[MAXPATHLEN];
 	const char *end;

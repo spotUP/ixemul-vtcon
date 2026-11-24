@@ -13,7 +13,7 @@ libixcompat.a: $(OBJS)
 	$(XAR) rcs $@ $(OBJS)
 
 %.o: %.c
-	$(AGCC) -mcrt=ixemul -O2 -Wall -c -o $@ $<
+	$(AGCC) -mcrt=ixemul $(CPPFLAGS) -O2 -Wall -c -o $@ $<
 
 install: libixcompat.a
 	cp libixcompat.a $(SDK)/lib/libixcompat.a
