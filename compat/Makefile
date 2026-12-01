@@ -103,9 +103,13 @@ libm.a: $(LIBM_OBJS) $(NEWLIBM_OBJS)
 	rm -f $@
 	$(XAR) rcs $@ $(LIBM_OBJS) $(NEWLIBM_OBJS)
 
-$(NEWLIBM_OBJS): $(NEWLIBM)
+# One extraction for all members: a multi-target rule runs its recipe once per
+# target, and under -j the parallel rm -rf calls delete each other's files.
+$(NEWLIBM_OBJS): newlibm/.extracted ;
+newlibm/.extracted: $(NEWLIBM)
 	rm -rf newlibm && mkdir -p newlibm
 	cd newlibm && $(XAR) x $(NEWLIBM) $(notdir $(NEWLIBM_OBJS))
+	touch $@ && touch $(NEWLIBM_OBJS)
 
 libm_%.o: libm.c
 	$(AGCC) -mcrt=ixemul -O2 -Wall $(LIBFLAGS) $(CPPFLAGS) -DLIBM_$* -c -o $@ $<
@@ -114,9 +118,12 @@ libixcompat.a: $(OBJS) $(WCS_OBJS)
 	rm -f $@
 	$(XAR) rcs $@ $(OBJS) $(WCS_OBJS)
 
-$(WCS_OBJS): $(NEWLIBC)
+# One extraction, as for newlibm above.
+$(WCS_OBJS): newlibwcs/.extracted ;
+newlibwcs/.extracted: $(NEWLIBC)
 	rm -rf newlibwcs && mkdir -p newlibwcs
 	cd newlibwcs && $(XAR) x $(NEWLIBC) $(notdir $(WCS_OBJS))
+	touch $@ && touch $(WCS_OBJS)
 
 %.o: %.c
 	$(AGCC) -mcrt=ixemul -O2 -Wall $(LIBFLAGS) $(CPPFLAGS) -c -o $@ $<
