@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*-
  * Copyright (c) 1990 The Regents of the University of California.
  * All rights reserved.
@@ -34,26 +35,58 @@
  * SUCH DAMAGE.
  */
 
-#if defined(LIBC_SCCS) && !defined(lint)
-static char sccsid[] = "@(#)memchr.c	5.6 (Berkeley) 1/26/91";
-#endif /* LIBC_SCCS and not lint */
+/*
+ * memchr.c,v
+ *
+ * Revision 1.1  2026/08/11  ChatGPT modifications (JJ)
+ *
+ *    Replace the C byte loop with a 68000-compatible assembler
+ *    implementation.  Search four bytes per main-loop iteration to reduce
+ *    count-update and loop-branch overhead while preserving the exact length
+ *    bound, unsigned-byte comparison semantics, and standard return value.
+ */
 
-#include <sys/cdefs.h>
-#include <string.h>
+#include "defs.h"
 
-void *
-memchr(s, c, n)
-	const void *s;
-	register unsigned char c;
-	register size_t n;
-{
-	if (n != 0) {
-		register const unsigned char *p = s;
-
-		do {
-			if (*p++ == c)
-				return ((void *)(p - 1));
-		} while (--n != 0);
-	}
-	return (NULL);
-}
+ENTRY(memchr)
+asm("\n\
+	movl	sp@(4),a0	/* memory block */\n\
+	movb	sp@(11),d0	/* byte to look for */\n\
+	movl	sp@(12),d1	/* byte count */\n\
+	jeq	memchrnotfound\n\
+\n\
+memchrloop:\n\
+	cmpl	#4,d1\n\
+	jcs	memchrtail\n\
+\n\
+	cmpb	a0@+,d0		/* byte 1 */\n\
+	jeq	memchrfound\n\
+	cmpb	a0@+,d0		/* byte 2 */\n\
+	jeq	memchrfound\n\
+	cmpb	a0@+,d0		/* byte 3 */\n\
+	jeq	memchrfound\n\
+	cmpb	a0@+,d0		/* byte 4 */\n\
+	jeq	memchrfound\n\
+\n\
+	subql	#4,d1\n\
+	jne	memchrloop\n\
+	bra	memchrnotfound\n\
+\n\
+memchrtail:\n\
+	tstl	d1\n\
+	jeq	memchrnotfound\n\
+memchrtail_loop:\n\
+	cmpb	a0@+,d0\n\
+	jeq	memchrfound\n\
+	subql	#1,d1\n\
+	jne	memchrtail_loop\n\
+\n\
+memchrnotfound:\n\
+	moveq	#0,d0\n\
+	rts\n\
+\n\
+memchrfound:\n\
+	subql	#1,a0		/* a0 was post-incremented */\n\
+	movl	a0,d0\n\
+	rts\n\
+");

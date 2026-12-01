@@ -1,4 +1,5 @@
 #! /bin/sh
+# Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history.
 
 # Guess values for system-dependent variables and create Makefiles.
 # Generated automatically using autoconf version 2.13 
@@ -1516,7 +1517,7 @@ ac_given_INSTALL="$INSTALL"
 
 trap 'rm -fr `echo "Makefile general/Makefile library/Makefile libsrc/Makefile
 	  static/Makefile stdio/Makefile stdlib/Makefile string/Makefile
-	  ixnet/Makefile stack/Makefile net/Makefile db/Makefile glue/Makefile
+	  ixnet/Makefile intops/Makefile stack/Makefile net/Makefile db/Makefile glue/Makefile
 	  utils/Makefile man/Makefile" | sed "s/:[^ ]*//g"` conftest*; exit 1' 1 2 15
 EOF
 cat >> $CONFIG_STATUS <<EOF
@@ -1620,7 +1621,7 @@ cat >> $CONFIG_STATUS <<EOF
 
 CONFIG_FILES=\${CONFIG_FILES-"Makefile general/Makefile library/Makefile libsrc/Makefile
 	  static/Makefile stdio/Makefile stdlib/Makefile string/Makefile
-	  ixnet/Makefile stack/Makefile net/Makefile db/Makefile glue/Makefile
+	  ixnet/Makefile intops/Makefile stack/Makefile net/Makefile db/Makefile glue/Makefile
 	  utils/Makefile man/Makefile"}
 EOF
 cat >> $CONFIG_STATUS <<\EOF

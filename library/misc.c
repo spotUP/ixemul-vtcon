@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -19,12 +20,18 @@
  *  Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+/*
+ * Revision 1.3  2026/06/07  Copilot/ChatGPT modifications (JJ)
+ *  Fix sethostname() prototype to match unistd.h (size_t).
+ */
+
 /* Miscellaneous functions */
 
 #define _KERNEL
 #include "ixemul.h"
 #include "kprintf.h"
 #include <stdlib.h>
+#include <string.h>
 
 int
 getpid(void)
@@ -87,6 +94,7 @@ setsid(void)
     u.u_session->s_count--;
   u.u_session = s;
   s->s_count = 1;
+  s->s_ttyname[0] = 0;		/* no controlling terminal yet */
   s->pgrp = u.p_pgrp = getpid();
 
   return u.p_pgrp;
@@ -122,16 +130,16 @@ gethostname(char *name, int namelen)
 }
 
 int
-sethostname(char *name, int namelen)
+sethostname(const char *name, size_t namelen)
 {
-  int len;
+  size_t len;
   usetup;
 
   if (u.u_ixnetbase)
     return netcall(NET_sethostname, name, namelen);
 
-  len = namelen < sizeof (hostname) - 1 ? namelen : sizeof (hostname) - 1;
-  strncpy (hostname, name, len);
+  len = namelen < sizeof(hostname) - 1 ? namelen : sizeof(hostname) - 1;
+  strncpy(hostname, name, len);
   hostname[len] = 0;
   return 0;
 }

@@ -1,3 +1,4 @@
+/* Modified 2026-10-04 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*	$NetBSD: dirent.h,v 1.9 1994/12/13 15:58:20 mycroft Exp $	*/
 
 /*-
@@ -45,6 +46,8 @@
  * byte boundary with null bytes.  All names are guaranteed null terminated.
  * The maximum length of a name in a directory is MAXNAMLEN.
  */
+
+#include <machine/types.h>	/* u_int32_t ...: POSIX <dirent.h> needs no prior include (UP-Term) */
 
 struct dirent {
 	u_int32_t d_fileno;		/* file number of entry */

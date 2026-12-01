@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -18,6 +19,49 @@
  *
  */
 
+/*
+ * execve.c,v
+ *
+ * Revision 1.3  2026/08/10  ChatGPT modifications (JJ)
+ *
+ *   Clear the child-side p_vfork_msg pointer before ReplyMsg() resumes
+ *   the parent, so the parent cannot free the vfork message while the
+ *   child still retains a dangling pointer to it.
+ *
+ * Revision 1.2  2026/06/21  ChatGPT modifications (JJ)
+ *
+ * Hardened execve() handling of loader-supplied extra_args.
+ * - Count the number of \001-separated extra_args elements before
+ *   building the replacement argv vector.
+ * - Preserve the original size + 4 argv allocation in the normal case,
+ *   but allocate enough pointer slots when extra_args contains more
+ *   elements than the original slack allowed.
+ * - Check argv slot calculations and allocation size for overflow.
+ * - Check SYS_malloc() failure before using the replacement argv vector.
+ * - On allocation failure, release the loaded segment, restore the
+ *   original signal mask, set errno to ENOMEM, and return -1.
+ *
+ * - Use sizeof(char *) instead of a hard-coded pointer size in dupvec().
+ * - Mark intentionally unused getuser() results to silence warnings
+ *   without changing evaluation.
+ * - Add an explicit struct Task * cast in safe_getuser()'s task
+ *   comparison.
+ * - Use size_t for quote()'s strlen() result and guard against overflow
+ *   before allocating the quoted argument buffer.
+ * 
+ * Hardened compatible_startup() command-line buffer growth.
+ *  - Use size_t when calculating the quoted argument length.
+ *  - Check argument-length calculations for overflow before growing the
+ *    BCPL command-line buffer.
+ *  - Grow the command-line buffer repeatedly until the current argument
+ *    fits, instead of assuming that one doubling is always enough.
+ *  - Detect buffer-growth failure before copying the argument.
+ *  - Free a temporary quoted argument if buffer growth fails.
+ * 
+ * No intentional change to normal execve(), vfork(), RunCommand(), or
+ * argument parsing semantics.
+ */
+
 #define _KERNEL
 #include <string.h>
 #include "ixemul.h"
@@ -26,6 +70,8 @@
 #include <ctype.h>
 #include <sys/wait.h>
 #include <stdio.h>
+#include <errno.h>
+#include <limits.h>
 
 #include <sys/exec.h>
 
@@ -48,6 +94,45 @@
   (JMP_MAGIC_32 (code) && (code[2] & 0xffff) == OMAGIC)
 
 static int compatible_startup (void *code, int argc, char **argv);
+
+/* The stack a native program's file asks for with a "$STACK: n" cookie, 0
+   if it has none. Copied from vtcon's shell/vsh.c seg_stack(), the scan a
+   Shell does too. Plain loops, no library calls: it runs where ixemul's
+   user data is not reachable. */
+static unsigned long
+seg_stack_cookie (BPTR seg)
+{
+  static const char key[] = "$STACK:";
+
+  for (; seg; seg = *(BPTR *) BADDR (seg))
+    {
+      const unsigned char *p = (const unsigned char *) BADDR (seg) + 4;
+      unsigned long n = ((unsigned long *) BADDR (seg))[-1];
+      const unsigned char *end = (const unsigned char *) BADDR (seg) - 4 + n;
+
+      for (; p + 8 < end; p++)
+        if (*p == '$')
+          {
+            int i;
+
+            for (i = 1; i < 7 && p[i] == (unsigned char) key[i]; i++)
+              ;
+            if (i == 7)
+              {
+                const unsigned char *d = p + 7;
+                unsigned long v = 0;
+
+                while (d < end && *d == ' ')
+                  d++;
+                while (d < end && *d >= '0' && *d <= '9')
+                  v = v * 10 + (*d++ - '0');
+                if (v)
+                  return v;
+              }
+          }
+    }
+  return 0;
+}
 static char *quote (char *orig);
 static void volatile on_real_stack (BPTR *segs, char **argv, char **environ, int omask);
 
@@ -62,6 +147,7 @@ execve (const char *path, char * const *argv, char * const *environ)
   char *extra_args = 0;
   struct Process *me = (struct Process *) FindTask (0);
   struct user *u_ptr = getuser(me);
+  (void)u_ptr;
 
   KPRINTF (("execve (%s,...)\n", path));
   KPRINTF_ARGV ("argv", argv);
@@ -87,10 +173,65 @@ execve (const char *path, char * const *argv, char * const *environ)
 	{
 	  char **ap;
           char **nargv;
+          char *xp;
           int size;
+          size_t extra_argc;
+          size_t nslots;
 
           for (size = 0, ap = (char **)argv; *ap; size++, ap++) ;
-          nargv = (char **) syscall(SYS_malloc, (size + 4) * sizeof(char *));
+
+          /*
+           * Keep the original size + 4 allocation as the normal case,
+           * but grow it if extra_args contains more \001-separated
+           * elements than the original slack can hold.
+           */
+          extra_argc = 1;
+          for (xp = extra_args; *xp; xp++)
+            if (*xp == '\001')
+              extra_argc++;
+
+          if ((size_t)size > (size_t)-1 - 4)
+            {
+              __free_seg (segs);
+              err = ENOMEM;
+              syscall (SYS_sigsetmask, omask);
+              errno = err;
+              return -1;
+            }
+
+          nslots = (size_t)size + 4;
+          if (extra_argc > 4)
+            {
+              if ((size_t)size > (size_t)-1 - extra_argc)
+                {
+                  __free_seg (segs);
+                  err = ENOMEM;
+                  syscall (SYS_sigsetmask, omask);
+                  errno = err;
+                  return -1;
+                }
+              nslots = (size_t)size + extra_argc;
+            }
+
+          if (nslots > (size_t)-1 / sizeof(char *))
+            {
+              __free_seg (segs);
+              err = ENOMEM;
+              syscall (SYS_sigsetmask, omask);
+              errno = err;
+              return -1;
+            }
+
+          nargv = (char **) syscall(SYS_malloc, nslots * sizeof(char *));
+          if (! nargv)
+            {
+              __free_seg (segs);
+              err = ENOMEM;
+              syscall (SYS_sigsetmask, omask);
+              errno = err;
+              return -1;
+            }
+
           ap = nargv;
           argv++;				/* discard the program name */
           *ap = extra_args;			/* new program name */
@@ -155,7 +296,7 @@ dupvec (char **vec)
   /* contrary to `real' vfork(), malloc() works in the child on its own
      data, that is it won't clobber anything in the parent  */
   
-  res = (char **) syscall (SYS_malloc, (n + 1) * 4);
+  res = (char **) syscall (SYS_malloc, (n + 1) * sizeof(char *));
   if (res)
     {
       for (vp = res; n-- > 0; vp++, vec++)
@@ -244,39 +385,16 @@ on_real_stack (BPTR *segs, char **argv, char **environ, int omask)
       syscall (SYS_close, f);
     }
 
-  /* BIG question what to do with registered atexit() handlers before
-     an exec.. Unix for sure does nothing, since the process space is
-     physically written over. In the AmigaOS I could (!) imagine
-     cases where calling some atexit() handlers (mostly in the case
-     of destructors for C++ objects) would result in erronous
-     behaving of the program. However, since atexit() handlers also
-     serve to get rid of acquired Amiga resources, I morally feel
-     obliged to call the handlers.. lets see if this results in
-     incompatibilities with programs that expect Unix behavior. (Note
-     that I don't call exit() after exeve() returns, I call _exit(),
-     and _exit() does not walk the atexit() list).
+  /* Registered atexit() handlers are dropped, not called: POSIX says
+     exec replaces the process image, so the old image's handlers never
+     run. Calling them broke every program that registers a handler
+     which touches state the new image inherits. coreutils registers
+     atexit (close_stdout), which closes fd 1 and fd 2, so `env FOO=1
+     printenv FOO' started printenv with no stdout or stderr. Amiga
+     resources a handler would release belong to the process and go
+     when it exits. The new image registers its own stdio _cleanup. */
 
-     There is one special case that I catch here, this is stdio. No
-     Unix program would ever expect stdio buffers to be flushed by
-     an execve() call. So since stdio is in the library I know the
-     address of the handler to skip ;-)) */
-     
-  while (__atexit)
-    {
-      while (__atexit->ind --)
-	{
-	  /* this is the stdio function to flush all buffers */
-	  extern void _cleanup();
-	
-	  if (__atexit->fns[__atexit->ind] != _cleanup)
-	    {
-	      if (u.u_a4)
-	        asm volatile ("movel %0, a4" : : "g" (u.u_a4));
-	      __atexit->fns[__atexit->ind] ();
-	    }
-	}
-      __atexit = __atexit->next;
-    }
+  __atexit = 0;
 
   /* `ignored signals remain ignored across an execve, but
       signals that are caught are reset to their default values.
@@ -316,9 +434,15 @@ on_real_stack (BPTR *segs, char **argv, char **environ, int omask)
   KPRINTF (("execve() having parent resume\n"));
   if (u.p_vfork_msg)
     {
-      /* make the parent runable again */
-      ReplyMsg ((struct Message *) u.p_vfork_msg);
+      struct vfork_msg *vm = u.p_vfork_msg;
+
+      /*
+       * ReplyMsg() makes the parent runnable immediately. The parent may
+       * then free the vfork message, so clear the child-side pointer before
+       * publishing the reply and never dereference vm afterwards.
+       */
       u.p_vfork_msg = 0;
+      ReplyMsg ((struct Message *) vm);
     }
 
   KPRINTF (("execve() calling entry()\n"));
@@ -390,7 +514,7 @@ struct user *safe_getuser(struct Process *task)
   for (node = ixemulbase->ix_detached_processes.head; node; node = node->next)
     {
       struct user *p = (struct user *)((char *)node - offsetof(struct user, u_detached_node));
-      if (p->u_task == task)
+      if (p->u_task == (struct Task *)task)
 	{
 	  u_ptr = p;
 	  break;
@@ -420,6 +544,7 @@ compatible_startup (void *code, int argc, char **argv)
   u_int oldsigalloc;
   struct Process *me = (struct Process *)FindTask(0);
   struct user *u_ptr = getuser(me);
+  (void)u_ptr;
   
   KPRINTF (("entered compatible_startup()\n"));
   KPRINTF (("argc = %ld\n", argc));
@@ -437,27 +562,69 @@ compatible_startup (void *code, int argc, char **argv)
       BPTR old_cis, old_cos, old_ces;
       BPTR dup_cis, dup_cos, dup_ces;
       void *old_trapdata, *old_trapcode;
+      unsigned long cookie_stack;
       int old_flags;
       void *old_launch, *old_switch;
       struct file *f;
 
       for (cp = al; *argv; )
         {
-	  char *newel = quote (*argv);
-          int elsize = strlen (newel ? newel : *argv) + 2;
-	  KPRINTF (("arg [%s] quoted as [%s]\n", *argv, newel ? newel : *argv));
+	  char *newel;
+	  char *arg;
+          size_t elsize;
+          size_t used;
+          int grow_failed;
+
+	  newel = quote (*argv);
+	  arg = newel ? newel : *argv;
+          elsize = strlen (arg);
+	  KPRINTF (("arg [%s] quoted as [%s]\n", *argv, arg));
+
+          if (elsize > (size_t)-3)
+            {
+              if (newel)
+                kfree (newel);
+              break;
+            }
+          elsize += 2;
+
+          used = (size_t)(cp - al);
+          if (elsize > (size_t)-1 - used)
+            {
+              if (newel)
+                kfree (newel);
+              break;
+            }
           
-          if (cp + elsize >= al + max)
+          grow_failed = 0;
+          while (used + elsize >= (size_t)max)
             {
 	      char *nal;
+
+              if (max > INT_MAX / 2)
+                {
+                  grow_failed = 1;
+                  break;
+                }
               max <<= 1;
               nal = (char *) krealloc (al, max);
-              if (! nal) break;
-              cp = nal + (cp-al);
+              if (! nal)
+                {
+                  grow_failed = 1;
+                  break;
+                }
+              cp = nal + used;
               al = nal;
 	    }
 
-	  strcpy (cp, newel ? newel : *argv);
+          if (grow_failed)
+            {
+              if (newel)
+                kfree (newel);
+              break;
+            }
+
+	  strcpy (cp, arg);
 	  cp += elsize - 2;
 	  *cp++ = ' ';
 	  *cp = 0;
@@ -589,6 +756,8 @@ compatible_startup (void *code, int argc, char **argv)
          called any longer until the moment where trapdata is 
          reinstalled !! */
 
+      cookie_stack = seg_stack_cookie (CTOBPTR (code) - 1);
+
       Forbid();
       ixaddtail(&ixemulbase->ix_detached_processes, &u.u_detached_node);
 #ifndef NOTRAP
@@ -602,6 +771,12 @@ compatible_startup (void *code, int argc, char **argv)
       {
 	struct CommandLineInterface *CLI = BTOCPTR (me->pr_CLI);
 	u_int stack_size = CLI ? CLI->cli_DefaultStack * 4 : me->pr_StackSize;
+
+	/* A native program gets at least the stack its file's $STACK:
+	   cookie asks for, as a Shell gives it (else vsh, 262144, ran on
+	   the default 4096 under ptyrun). */
+	if (cookie_stack > stack_size)
+	  stack_size = cookie_stack;
 
 	/* Note: The use of RunCommand() here means, that we *waste* the
 	         entire stack space allocated for this process! If someone
@@ -715,28 +890,44 @@ readargs_kludge (BPTR bp)
 }
 
 
+/* An argument for a program that is not ixemul's (compatible_startup):
+ * that program reads an AmigaDOS command line, as ReadArgs and the
+ * AmigaDOS shells write it -- double quotes, and inside them * escapes
+ * " and * itself, *N a newline. The backslash escapes this used to write
+ * are not escapes there: vsh -c "echo \"x\"" broke at the second quote
+ * and "echo a*b" lost its * (awk system()/popen through /bin/sh = vsh,
+ * upterm-ports 1.3, rig 3 2026-10-08). An empty argument is "". */
 static char *
 quote (char *orig)
 {
-  int i;
+  size_t i;
   char *new, *cp;
   
   i = strlen (orig);
   
-  if (strpbrk (orig, "\"\'\\ \t\n"))
+  if (! *orig || strpbrk (orig, "\"\'*;= \t\n"))
     {
       /* worst case, each character needs quoting plus starting and ending " */
+      if (i > ((size_t)-3) / 2)
+        return 0;
+
       new = (char *) kmalloc (i * 2 + 3);
       if (! new) return 0;
 
       cp = new;
       *cp++ = '"';
-      while (*orig)
+      for (; *orig; orig++)
         {
-          if (index ("\"\\", *orig))
-            *cp++ = '\\';
-	  *cp++ = *orig++;
-	}
+          if (*orig == '"' || *orig == '*')
+            *cp++ = '*';
+          if (*orig == '\n')
+            {
+              *cp++ = '*';
+              *cp++ = 'N';
+            }
+          else
+            *cp++ = *orig;
+        }
       *cp++ = '"';
       *cp = 0;
       
@@ -745,4 +936,3 @@ quote (char *orig)
   else
     return 0;	/* means `just use the original string' */
 }   
-

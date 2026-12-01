@@ -1,4 +1,12 @@
 /*
+ * Copyright (C) 2026 spotUP.
+ * This file is part of ixemul-vtcon, a modified ixemul.library. It is free
+ * software; you can redistribute it and/or modify it under the terms of the
+ * GNU Lesser General Public License as published by the Free Software
+ * Foundation; either version 2 of the License, or (at your option) any later
+ * version. See LICENSES.README and COPYING.LIB.
+ */
+/*
  *  The vtcon console (vtcon's XCON:, later its PTY:) runs a Unix line
  *  discipline of its own: termios, window size and signals are the
  *  console's there, not ixemul's (vtcon: handler/vtcon_packets.h,
@@ -13,25 +21,74 @@
 #include <sys/termios.h>
 #include "__vtcon.h"
 
+/*
+ * A handler that answers a vtcon packet with ERROR_ACTION_NOT_KNOWN (an
+ * older vtcon, or a console type that has no use for it: XCON: for the
+ * window-size packet) is asked once. The refusal is remembered per handler
+ * and packet, and the packet is not sent again: ACTION_VTCON_SWINSZ on every
+ * TIOCSWINSZ and ACTION_VTCON_INTR on every interrupted read cost a packet
+ * round trip each. Only the optional packets are remembered: the TCGETA
+ * probe that finds out whether a console is vtcon's is itself such a refusal
+ * and is kept in f_ttyflags.
+ */
+#define NREFUSED 8
+static struct { struct MsgPort *port; long action; } refused[NREFUSED];
+
+int __vtcon_refused(struct file *f, long action)
+{
+  int i;
+
+  for (i = 0; i < NREFUSED; i++)
+    if (refused[i].port == f->f_fh->fh_Type && refused[i].action == action)
+      return 1;
+  return 0;
+}
+
+void __vtcon_note_reply(struct file *f, long action, long res1, long res2)
+{
+  int i;
+
+  if (res1 || res2 != ERROR_ACTION_NOT_KNOWN || __vtcon_refused (f, action))
+    return;
+  Forbid ();
+  for (i = 0; i < NREFUSED; i++)
+    if (!refused[i].port)
+      {
+        refused[i].action = action;
+        refused[i].port = f->f_fh->fh_Type;
+        break;
+      }
+  Permit ();
+}
+
 int __vtcon_packet(struct file *f, long action, void *arg, long arg3)
 {
   usetup;
+  int optional = action == ACTION_VTCON_SWINSZ;
 
+  if (optional && __vtcon_refused (f, action))
+    return 0;
   LastResult (f) = 0; LastError (f) = 0;
   SendPacket3 (f, __srwport, action, f->f_fh->fh_Arg1, (long)arg, arg3);
   __wait_sync_packet (&f->f_sp);
+  if (optional)
+    __vtcon_note_reply (f, action, LastResult (f), LastError (f));
   return LastResult (f) != 0;
 }
 
-/* FIONREAD on a vtcon console or PTY:: the bytes a read would get now, or
-   -1 when the handler does not know the packet (an older vtcon) */
+/* FIONREAD on a vtcon console, PTY: or a PTY: pipe: the bytes a read would
+   get now, or -1 when the handler does not know the packet (an older vtcon,
+   PIPE:; asked once per handler) */
 long __vtcon_nread(struct file *f)
 {
   usetup;
 
+  if (__vtcon_refused (f, ACTION_VTCON_NREAD))
+    return -1;
   LastResult (f) = 0; LastError (f) = 0;
   SendPacket3 (f, __srwport, ACTION_VTCON_NREAD, f->f_fh->fh_Arg1, 0, 0);
   __wait_sync_packet (&f->f_sp);
+  __vtcon_note_reply (f, ACTION_VTCON_NREAD, LastResult (f), LastError (f));
   return LastError (f) ? -1 : LastResult (f);
 }
 
@@ -54,7 +111,25 @@ int __vtcon(struct file *f)
   return (f->f_ttyflags & IXTTY_VTCON) != 0;
 }
 
-/* The console's ^\ and ^Z arrive as the CTRL_E and CTRL_F breaks (vtcon:
+/* Is vtcon's PTY: handler there? Asked of the DOS list when a /dev/ptyXY or
+ * /dev/ttyXY is opened, with no requester: without it (a stock Workbench) the
+ * BSD ptys are ixemul's own, over FIFO: (open.c, __close.c). */
+int __vtcon_pty_mounted(void)
+{
+  struct Process *me = (struct Process *)FindTask (0);
+  APTR oldwin = me->pr_WindowPtr;
+  struct DevProc *dp;
+
+  me->pr_WindowPtr = (APTR)-1;
+  dp = GetDeviceProc ("PTY:", NULL);
+  me->pr_WindowPtr = oldwin;
+  if (!dp)
+    return 0;
+  FreeDeviceProc (dp);
+  return 1;
+}
+
+/* The console's ^\ and ^Z arrive as the CTRL_E and CTRL_F breaks, its window close as CTRL_D (SIGHUP) (vtcon:
  * vtcon_packets.h): SIGQUIT and SIGTSTP for the foreground process group,
  * as CTRL_C is SIGINT. Only for a process on a vtcon console, and not when
  * it catches SIGMSG (then it wants the breaks themselves). Returns the
@@ -64,13 +139,16 @@ unsigned long __vtcon_breaks(unsigned long breaks)
   struct Process *proc;
   usetup;
 
-  breaks &= SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F;
+  breaks &= SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F;
   if (!breaks || !u.u_vtcon || (u.p_sigcatch & sigmask(SIGMSG)))
     return 0;
   proc = (struct Process *)(u.u_session ? u.u_session->pgrp : (int)FindTask(0));
   /* whether a process ignores the signal is its own business (_psignal
      asks it): the shell that receives the break ignores SIGTSTP itself,
      and checking its mask here dropped ^Z for every job under tcsh */
+  /* the console window closed: a hang-up, as closing a terminal gives */
+  if (breaks & SIGBREAKF_CTRL_D)
+    _psignalgrp(proc, SIGHUP);
   if (breaks & SIGBREAKF_CTRL_E)
     _psignalgrp(proc, SIGQUIT);
   if (breaks & SIGBREAKF_CTRL_F)

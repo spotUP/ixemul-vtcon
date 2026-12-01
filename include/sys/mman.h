@@ -1,3 +1,4 @@
+/* Modified 2026-10-23 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*	$NetBSD: mman.h,v 1.11 1995/03/26 20:24:23 jtc Exp $	*/
 
 /*-
@@ -67,6 +68,10 @@
 #define	MAP_FILE	0x0000	/* map from file (default) */
 #define	MAP_ANON	0x1000	/* allocated from memory, swap space */
 
+/* what mmap() returns on failure (library/mmap.c: (caddr_t)-1), POSIX's
+ * name for it (mandoc 1.14.6's dbm_map.c tests it) */
+#define	MAP_FAILED	((void *)-1)
+
 /*
  * Advice to madvise
  */
@@ -78,6 +83,7 @@
 
 #ifndef _KERNEL
 
+#include <sys/types.h>
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS

@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*-
  * Copyright (c) 1990 The Regents of the University of California.
  * All rights reserved.
@@ -21,16 +22,32 @@
  * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
  */
 
+/*
+ * strlen.c,v
+ *
+ * Revision 1.1  2026/08/25  ChatGPT modifications (JJ)
+ *
+ *    Unroll the byte scanning loop four times to reduce taken
+ *    backward branches while preserving byte-at-a-time accesses.
+ */
+
 #include "defs.h"
 
 ENTRY(strlen)
-asm("
-	movl	sp@(4),a0	/* string */
-	movl	a0,d0
-slloop:
-	tstb	a0@+		/* null? */
-	jne	slloop		/* no, keep going */
-	subl	a0,d0
-	notl	d0
-	rts
+asm("\n\
+	movl	sp@(4),a0	/* string */\n\
+	movl	a0,d0\n\
+slloop:\n\
+	tstb	a0@+\n\
+	jeq	sldone\n\
+	tstb	a0@+\n\
+	jeq	sldone\n\
+	tstb	a0@+\n\
+	jeq	sldone\n\
+	tstb	a0@+\n\
+	jne	slloop\n\
+sldone:\n\
+	subl	a0,d0\n\
+	notl	d0\n\
+	rts\n\
 ");

@@ -1,3 +1,4 @@
+/* Modified 2026-10-13 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -21,6 +22,11 @@
  *  __load_seg.c,v
  * Revision 1.1.1.1  1994/04/04  04:30:54  amiga
  * Initial CVS check in.
+ * 
+ *  Revision 1.1.1.2  2026/07/06  JJ, ChatGPT implementation
+ *  Rename internal basename() helper to loadseg_basename().
+ *  This avoids a duplicate public basename symbol now that basename.c
+ *  provides the library basename() implementation.
  *
  *  Revision 1.5  1992/09/14  01:38:35  mwild
  *  fix a bug with #! expansion (forgot separating /)
@@ -40,7 +46,7 @@
  */
 
 /* This module implements:
- * - basename(fullpath) -> filename
+ * - loadseg_basename(fullpath) -> filename
  * - loadseg() functions
  *   __load_seg(name, args): 
  *     magic load_seg, with script-sniffing, stashes clean-up information
@@ -53,6 +59,7 @@
 #include "kprintf.h"
 
 #include <ctype.h>
+#include <paths.h>
 #include <string.h>
 
 /* 2.0 support */
@@ -63,7 +70,8 @@ extern void *kmalloc (size_t size);
 
 static struct my_seg *load_seg_or_script (BPTR lock, char *name, char **args, char *progname);
 
-char *basename(char *tmp)
+static char *
+loadseg_basename(char *tmp)
 {
   char *cp = rindex (tmp, '/');
 
@@ -125,7 +133,7 @@ check_and_load_resident (char *filename)
      the ability to explicitly load the disk version even if a 
      resident version is installed */
 
-  base = basename(filename);
+  base = loadseg_basename(filename);
   Forbid();
   seg = FindSegment(base, 0, 0);
   if (seg)
@@ -260,6 +268,25 @@ __load_seg (char *name, char **args)
   struct my_seg *seg;
   usetup;
 
+  /* /bin/sh and /bin/bash are the shell, _PATH_BSHELL (/gg/bin/sh: the kit
+   * installs vsh as GG:bin/sh), as vsh has them (vtcon shell/sh_exec.c
+   * shell_path_alias): configure scripts, make, popen-less execl and #!
+   * lines name the Unix path, and the Amiga has no such file ("/bin/sh" as
+   * AmigaDOS reads it is bin/sh in the parent directory). Only these two
+   * names; the #! line of a script comes here too (load_seg_or_script). */
+  if (!strcmp (name, "/bin/sh") || !strcmp (name, "/bin/bash"))
+    {
+      /* only when that shell is there: without it (no GG: assign, a stock
+       * Workbench) the name is left as it is and fails as it did in 80.1 */
+      BPTR sh = __lock (_PATH_BSHELL, ACCESS_READ);
+
+      if (sh)
+        {
+          __unlock (sh);
+          name = _PATH_BSHELL;
+        }
+    }
+
   /* perhaps the name is vanilla enough, so that even LoadSeg() groks it? */
   if (args) *args = 0;
 
@@ -287,7 +314,7 @@ __load_seg (char *name, char **args)
       if (Examine (lock, fib))
         seg = load_seg_or_script (parent, fib->fib_FileName, args, name);
       else
-        seg = load_seg_or_script (parent, basename(name), args, name);
+        seg = load_seg_or_script (parent, loadseg_basename(name), args, name);
       err = errno;
 
       __unlock (parent);

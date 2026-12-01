@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 #include <ixemul.h>
 
 #include "common.h"
@@ -36,28 +37,28 @@ double frexp(double value, int *eptr)
 
 /* fabs(double) */
 ENTRY(fabs)
-asm("
-	movel	sp@(4),d0
-	movel	sp@(8),d1
-	bclr	#31,d0
-	rts
+asm("\n\
+	movel	sp@(4),d0\n\
+	movel	sp@(8),d1\n\
+	bclr	#31,d0\n\
+	rts\n\
 ");
 
 /* -double */
 ENTRY(__negdf2)
-asm("
-	movel	sp@(4),d0
-	movel	sp@(8),d1
-	bchg	#31,d0
-	rts
+asm("\n\
+	movel	sp@(4),d0\n\
+	movel	sp@(8),d1\n\
+	bchg	#31,d0\n\
+	rts\n\
 ");
 
 /* -single */
 ENTRY(__negsf2)
-asm("
-	movel	sp@(4),d0
-	bchg	#31,d0
-	rts
+asm("\n\
+	movel	sp@(4),d0\n\
+	bchg	#31,d0\n\
+	rts\n\
 ");
 
 
@@ -245,32 +246,32 @@ float __addsf3(float a, float b)
 /* double < double: -1 */
 /* double == double: 0 */
 ENTRY(__cmpdf2)
-asm("
-	fmoved	sp@(4),fp0
-	fcmpd	sp@(12),fp0
-	fbgt	Lagtb1
-	fslt	d0
-	extbl	d0
-	rts
-Lagtb1:
-	moveq	#1,d0
-	rts
+asm("\n\
+	fmoved	sp@(4),fp0\n\
+	fcmpd	sp@(12),fp0\n\
+	fbgt	Lagtb1\n\
+	fslt	d0\n\
+	extbl	d0\n\
+	rts\n\
+Lagtb1:\n\
+	moveq	#1,d0\n\
+	rts\n\
 ");
 
 /* single > single: 1 */
 /* single < single: -1 */
 /* single == single: 0 */
 ENTRY(__cmpsf2)
-asm("
-	fmoves	sp@(4),fp0
-	fcmps	sp@(8),fp0
-	fbgt	Lagtb2
-	fslt	d0
-	extbl	d0
-	rts
-Lagtb2:
-	moveq	#1,d0
-	rts
+asm("\n\
+	fmoves	sp@(4),fp0\n\
+	fcmps	sp@(8),fp0\n\
+	fbgt	Lagtb2\n\
+	fslt	d0\n\
+	extbl	d0\n\
+	rts\n\
+Lagtb2:\n\
+	moveq	#1,d0\n\
+	rts\n\
 ");
 
 /* double / double */
@@ -338,16 +339,16 @@ double __floatsidf(SItype a)
  * returns: val * (2**exp), for integer exp
  */
 ENTRY(ldexp)
-asm("
-	fmoved		sp@(4),fp0
-	fbeq		Ldone
-	ftwotoxl	sp@(12),fp1
-	fmulx		fp1,fp0
-Ldone:
-	fmoved		fp0,sp@-
-	movel		sp@+,d0
-	movel		sp@+,d1
-	rts
+asm("\n\
+	fmoved		sp@(4),fp0\n\
+	fbeq		Ldone\n\
+	ftwotoxl	sp@(12),fp1\n\
+	fmulx		fp1,fp0\n\
+Ldone:\n\
+	fmoved		fp0,sp@-\n\
+	movel		sp@+,d0\n\
+	movel		sp@+,d1\n\
+	rts\n\
 ");
 
 /*
@@ -355,16 +356,16 @@ Ldone:
  * returns: xxx and n (in *iptr) where val == n.xxx
  */
 ENTRY(modf)
-asm("
-	fmoved	sp@(4),fp0
-	movel	sp@(12),a0
-	fintrzx	fp0,fp1
-	fmoved	fp1,a0@
-	fsubx	fp1,fp0
-	fmoved	fp0,sp@-
-	movel	sp@+,d0
-	movel	sp@+,d1
-	rts
+asm("\n\
+	fmoved	sp@(4),fp0\n\
+	movel	sp@(12),a0\n\
+	fintrzx	fp0,fp1\n\
+	fmoved	fp1,a0@\n\
+	fsubx	fp1,fp0\n\
+	fmoved	fp0,sp@-\n\
+	movel	sp@+,d0\n\
+	movel	sp@+,d1\n\
+	rts\n\
 ");
 
 
@@ -373,51 +374,73 @@ asm("
 
 
 
-/*  Special patch to work around bug in IEEEDPCmp:
- *  if the first 32 bits of both doubles are equal, and
- *  both doubles are negative, then the result can no longer
- *  be trusted.
- * 
- *  This is the output of a small test program:
+/*  Soft-float compares work on the bit patterns, not through IEEEDPCmp and
+ *  IEEESPCmp: those have no notion of Inf or NaN (IEEEDPCmp(Inf, Inf) says
+ *  unequal) and IEEEDPCmp also misorders two negatives whose first 32 bits
+ *  match (found by Bart Van Assche).
  *
- *    test -2.000001 -2.0000009
- *    a = -2.0000009999999996956888, b = -2.0000008999999998593466
- *    (0xc0000000 0x8637bd05, 0xc0000000 0x78cbc3b8)
- *    cmp(a,b) = 0, cmp(b,a) = 1
- *
- *    test -2.0000001 -2.0000002
- *    a = -2.00000009999999983634211, b = -2.0000001999999996726842
- *    (0xc0000000 0xd6bf94d, 0xc0000000 0x1ad7f29a)
- *    cmp(a,b) = 1, cmp(b,a) = 1
- *
- *  As you can see, the results are wrong.
- *
- *  So, we just make both variables positive and exchange them before
- *  passing them to IEEEDPCmp.
- *
- *  This bug was discovered by Bart Van Assche, thanks!
+ *  Return contract (libgcc): sign of the result orders a against b, and an
+ *  unordered pair (either is NaN) returns `unord`, chosen per entry point so
+ *  that its comparison comes out false (eq/ne/cmp 1, gt/ge -1, lt/le 1).
+ *  +0 and -0 compare equal.
  */
 
-static int ieeedpcmp(double a, double b)
+static int magcmp(unsigned long ah, unsigned long al,
+                  unsigned long bh, unsigned long bl)
 {
-  if (*((char *)&a) & *((char *)&b) & 0x80)  /* both doubles negative? */
-    {
-      *((char *)&a) &= 0x7f;    /* yes, make positive */
-      *((char *)&b) &= 0x7f;
-      return IEEEDPCmp(b, a);   /* pass them to IEEEDPCmp the other way round */
-    }
-  return IEEEDPCmp(a, b);
+  if (ah != bh)
+    return ah < bh ? -1 : 1;
+  if (al != bl)
+    return al < bl ? -1 : 1;
+  return 0;
+}
+
+static int dfcmp(double a, double b, int unord)
+{
+  union { double d; unsigned long w[2]; } x, y;
+  unsigned long xh, yh;
+  int c;
+
+  x.d = a;
+  y.d = b;
+  xh = x.w[0] & 0x7fffffff;
+  yh = y.w[0] & 0x7fffffff;
+  if (xh > 0x7ff00000 || (xh == 0x7ff00000 && x.w[1]) ||
+      yh > 0x7ff00000 || (yh == 0x7ff00000 && y.w[1]))
+    return unord;
+  if (!(xh | x.w[1] | yh | y.w[1]))
+    return 0;
+  if ((x.w[0] ^ y.w[0]) & 0x80000000)
+    return (x.w[0] & 0x80000000) ? -1 : 1;
+  c = magcmp(xh, x.w[1], yh, y.w[1]);
+  return (x.w[0] & 0x80000000) ? -c : c;
+}
+
+static int sfcmp(FLOAT a, FLOAT b, int unord)
+{
+  unsigned long x = a, y = b;
+  unsigned long xm = x & 0x7fffffff, ym = y & 0x7fffffff;
+  int c;
+
+  if (xm > 0x7f800000 || ym > 0x7f800000)
+    return unord;
+  if (!(xm | ym))
+    return 0;
+  if ((x ^ y) & 0x80000000)
+    return (x & 0x80000000) ? -1 : 1;
+  c = magcmp(xm, 0, ym, 0);
+  return (x & 0x80000000) ? -c : c;
 }
 
 
 int __eqdf2(double a, double b)
 {
-  return ieeedpcmp(a, b);
+  return dfcmp(a, b, 1);
 }
 
 int __eqsf2(FLOAT a, FLOAT b)
 {
-  return IEEESPCmp(a, b);
+  return sfcmp(a, b, 1);
 }
 
 SItype __fixsfsi(FLOAT a)
@@ -432,52 +455,52 @@ SFVALUE __floatsisf(SItype a)
 
 int __gedf2(double a, double b)
 {
-  return ieeedpcmp(a, b);
+  return dfcmp(a, b, -1);
 }
 
 int __gesf2(FLOAT a, FLOAT b)
 {
-  return IEEESPCmp(a, b);
+  return sfcmp(a, b, -1);
 }
 
 int __gtdf2(double a, double b)
 {
-  return ieeedpcmp(a, b);
+  return dfcmp(a, b, -1);
 }
 
 int __gtsf2(FLOAT a, FLOAT b)
 {
-  return IEEESPCmp(a, b);
+  return sfcmp(a, b, -1);
 }
 
 int __ledf2(double a, double b)
 {
-  return ieeedpcmp(a, b);
+  return dfcmp(a, b, 1);
 }
 
 int __lesf2(FLOAT a, FLOAT b)
 {
-  return IEEESPCmp(a, b);
+  return sfcmp(a, b, 1);
 }
 
 int __ltdf2(double a, double b)
 {
-  return ieeedpcmp(a, b);
+  return dfcmp(a, b, 1);
 }
 
 int __ltsf2(FLOAT a, FLOAT b)
 {
-  return IEEESPCmp(a, b);
+  return sfcmp(a, b, 1);
 }
 
 int __nedf2(double a, double b)
 {
-  return !!ieeedpcmp(a, b);
+  return !!dfcmp(a, b, 1);
 }
 
 int __nesf2(FLOAT a, FLOAT b)
 {
-  return !!IEEESPCmp(a, b);
+  return !!sfcmp(a, b, 1);
 }
 
 /* double + double */
@@ -497,7 +520,7 @@ SFVALUE __addsf3(FLOAT a, FLOAT b)
 /* double == double: 0 */
 int __cmpdf2(double a, double b)
 {
-  return ieeedpcmp(a, b);
+  return dfcmp(a, b, 1);
 }
 
 /* single > single: 1 */
@@ -505,7 +528,7 @@ int __cmpdf2(double a, double b)
 /* single == single: 0 */
 int __cmpsf2(FLOAT a, FLOAT b)
 {
-  return IEEESPCmp(a, b);
+  return sfcmp(a, b, 1);
 }
 
 /* double / double */

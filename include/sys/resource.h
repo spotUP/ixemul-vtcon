@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  * Copyright (c) 1982, 1986 The Regents of the University of California.
  * All rights reserved.
@@ -35,6 +36,8 @@
 
 #ifndef _RESOURCE_H_
 #define	_RESOURCE_H_
+
+#include <sys/time.h>	/* struct timeval in struct rusage: POSIX needs no prior include (UP-Term) */
 
 /*
  * Process priority specifications to get/setpriority.
@@ -86,10 +89,16 @@ struct	rusage {
 #define	RLIMIT_MEMLOCK	6		/* locked-in-memory address space */
 #define	RLIMIT_NPROC	7		/* number of processes */
 #define	RLIMIT_OFILE	8		/* number of open files */
+#define	RLIMIT_NOFILE	RLIMIT_OFILE	/* POSIX's name for it (4.4BSD has both;
+					   GNU patch 2.8 asks for RLIMIT_NOFILE) */
 
 #define	RLIM_NLIMITS	9		/* number of resource limits */
 
 #define	RLIM_INFINITY	0x7fffffff
+/* POSIX: the limits that do not fit rlim_t; every limit fits here, so they
+ * are RLIM_INFINITY, as POSIX allows (xz 5.8.4 compares with them) */
+#define	RLIM_SAVED_MAX	RLIM_INFINITY
+#define	RLIM_SAVED_CUR	RLIM_INFINITY
 
 struct rlimit {
 	long	rlim_cur;		/* current (soft) limit */

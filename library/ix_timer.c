@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -28,6 +29,17 @@
  *
  */
 
+/*
+ * Revision 1.4  2026/07/22  ChatGPT modifications  (JJ)
+ *
+ *  Made the timer interrupt register ABI explicit to GCC.
+ *
+ *  The target task passed in a1 and the GCC-generated a5 frame pointer
+ *  are now marked as values defined at the external interrupt/function
+ *  ABI boundary.  This removes GCC 2.95.3's false uninitialized-variable
+ *  warnings without initializing or overwriting either incoming register.
+ */
+
 #define _KERNEL
 #include "ixemul.h"
 #include "kprintf.h"
@@ -55,14 +67,23 @@ int
 ix_timer(char *foobar, ...)
 {
   register struct Task	*t_pass	asm ("a1");
+  u_int			a5;
   struct Task		*me;
   struct user		*p;
   u_int			current_pc;
-  register u_int	a5 asm ("a5");
   u_int			sp;
   struct itimerval	*tim;
   /* not necessarily "me" */
   struct Task		*current_task;
+
+  /*
+   * The timer interrupt enters with the target task in a1.
+   * GCC generates a5 as the frame pointer for this varargs function;
+   * __builtin_frame_address(0) is that a5 (gcc 3+ refuse a register
+   * variable bound to the frame pointer).
+   */
+  __asm__ __volatile__ ("" : "=a" (t_pass));
+  a5 = (u_int) __builtin_frame_address (0);
 
   me = t_pass;
   p = getuser(me);
@@ -150,10 +171,16 @@ int
 ix_timer (char *foobar, ...)
 {
   u_int			current_pc;
-  register u_int	a5 asm ("a5");
+  u_int			a5;
   u_int			sp;
   struct Task		*current_task;
   struct ixnode         *node;
+
+  /*
+   * GCC generates a5 as the frame pointer for this varargs function.
+   * Mark the fixed register as defined at this ABI boundary.
+   */
+  a5 = (u_int) __builtin_frame_address (0);
 
   current_task = FindTask(0);
 

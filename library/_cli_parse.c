@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -16,6 +17,19 @@
  *  You should have received a copy of the GNU Library General Public
  *  License along with this library; if not, write to the Free
  *  Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ *
+ * 
+ *
+ * Revision 1.4  2026/06/06  JJ
+ *
+ * Added inline filename handling to CLI file initialization.
+ *
+ *   - Introduced f_name_inline initialization.
+ *   - Use f_name_buf for short NameFromFH() results.
+ *   - Heap-allocate only when filename exceeds inline buffer.
+ *   - Mark default CLI names as external (FEXTNAME).
+ *
+ * No changes to CLI parsing semantics or standard descriptor behavior.
  *
  *  _cli_parse.c,v 1.1.1.1 1994/04/04 04:29:41 amiga Exp
  *
@@ -48,14 +62,44 @@
 #define _KERNEL
 #include "ixemul.h"
 #include "kprintf.h"
+#include <dos/var.h>
 #include <stdio.h>
 #include <ctype.h>
 #include <string.h>
 #include <glob.h>
+#include "cli_args.h"
 
 extern int __read(), __write(), __ioctl(), __fselect(), __close();
 
 // Initialize file structure
+/* RunCommand (and the Shell, which runs every command through it) puts a
+ * copy of the command's argument line into its Input() handle's buffer,
+ * for ReadArgs to read. A program that takes its arguments from the
+ * registers, as ixemul's startup does, leaves that copy unread, and
+ * dos.library counts unread buffered bytes as read ahead from the file:
+ * the first Seek() of standard input (fstat, lseek) or the Flush() at
+ * exit moved a file input BACK by the argument line's length. In a shell
+ * reading its script from that same file (vsh -s <script), `head -n 1`
+ * printed the end of its own command line ("-n 1") instead of the next
+ * line. Read the copy out of the buffer, as ReadArgs would, when the
+ * buffer holds exactly the argument line: a program started any other
+ * way (vfork, Workbench, a handle with real read-ahead) is left alone. */
+static void consume_runcommand_args(BPTR fh, long alen, const char *aptr)
+{
+  struct FileHandle *fhp = (struct FileHandle *)BTOCPTR(fh);
+  const char *buf;
+  long i;
+
+  if (alen <= 0 || !aptr || !fhp->fh_Buf || fhp->fh_Pos < 0
+      || fhp->fh_End - fhp->fh_Pos != alen)
+    return;
+  buf = (const char *)BTOCPTR(fhp->fh_Buf) + fhp->fh_Pos;
+  if (memcmp(buf, aptr, alen))
+    return;
+  for (i = 0; i < alen; i++)
+    FGetC(fh);
+}
+
 static void init_file(struct file *f, BPTR fh, char *defname)
 {
   f->f_fh = (struct FileHandle *)BTOCPTR(fh);
@@ -72,19 +116,38 @@ static void init_file(struct file *f, BPTR fh, char *defname)
   f->f_close = __close;
   f->f_select= __fselect;
 
+  /* initialize filename ownership state */
+  f->f_name = 0; 
+  f->f_name_inline = 0;
+
   if (!IsInteractive(fh))
     {
       char buf[256];
 
       if (NameFromFH(fh, buf, sizeof(buf)))
         {
-          if ((f->f_name = (void *)kmalloc(strlen(buf) + 1)))
-            strcpy(f->f_name, buf);
+          size_t len = strlen(buf) + 1;
+
+          /* Prefer inline buffer when it fits */
+          if (len <= sizeof(f->f_name_buf))
+            {
+              f->f_name = f->f_name_buf;
+              f->f_name_inline = 1;
+              strcpy(f->f_name, buf);
+            }
+          else
+            {
+              f->f_name = kmalloc(len);
+              f->f_name_inline = 0;
+              if (f->f_name)
+                strcpy(f->f_name, buf);
+            }
         }
     }
   if (f->f_name == NULL)
     {
       f->f_name = defname;
+      f->f_name_inline = 0;   /* external name */
       f->f_flags |= FEXTNAME;   // don't free f_name
     }
 }
@@ -152,10 +215,12 @@ __ix_cli_parse(struct Process *this_proc, long alen, char *_aptr,
   usetup;
   char *arg0;
   struct CommandLineInterface *cli;
-  char *next, *lmax;
+  struct ix_cli_line cl;
+  char *ixvar = 0;
+  long ixvarlen = 0;
   struct Argument *arg, *narg;
-  char *line, **cpp;
-  int do_expand;
+  char *line, **cpp, *cp;
+  int do_expand, quoted;
   int arglen;
   char *aptr;
   struct ArgList ArgList;
@@ -193,6 +258,7 @@ __ix_cli_parse(struct Process *this_proc, long alen, char *_aptr,
 
 	  if ((fh = Input ()))
 	    {
+	      consume_runcommand_args(fh, alen, _aptr);
 	      init_file(fin, fh, "<Standard Input>");
 	      /* a console is a terminal: on Unix its fd 0, 1 and 2 are one
 	         read/write open. tmux draws on a dup of stdin, and select()
@@ -301,83 +367,36 @@ __ix_cli_parse(struct Process *this_proc, long alen, char *_aptr,
   /* lets start humble.. no arguments at all:-)) */
   ArgList.al_num = 0;
 
-  /* find end of command-line, stupid BCPL-stuff.. line can end
-   * either with \n or with \0 .. */
-  for (lmax = aptr; *lmax && *lmax != '\n' && *lmax != '\r'; ++lmax) ;
-  *lmax = 0;
+  /* the out-of-band argv vsh gives an ixemul program, else the argument
+   * line split as dos.library's ReadItem splits it, without its * escapes
+   * in quotes (cli_args.c). Out-of-band arguments are never globbed: the
+   * shell that wrote them has expanded them. */
+  /* the argv vsh left for the program a Shell runs for it (cli_args.c),
+   * taken out of this process: never in environ, never copied to a child */
+  {
+    struct LocalVar *lv = FindVar ("__ixargv", LV_VAR);
+
+    if (lv && lv->lv_Len > 0)
+      {
+        ixvarlen = lv->lv_Len;
+        ixvar = alloca (ixvarlen + 1);
+        memcpy (ixvar, lv->lv_Value, ixvarlen);
+        ixvar[ixvarlen] = 0;
+      }
+    if (lv)
+      DeleteVar ("__ixargv", GVF_LOCAL_ONLY);
+  }
+  __ix_cli_begin (&cl, aptr, alen, ixvar, ixvarlen);
 
   /* loop over all arguments, expand all */
-  for (line = aptr, narg = arg = 0; line < lmax; )
+  for (narg = arg = 0; __ix_cli_next (&cl, &line, &quoted); )
     {
+      KPRINTF (("got arg '%s'\n", line));
+      /* a quoted argument is never expanded */
       do_expand = 0;
-
-      KPRINTF (("remaining cmd line = '%s'\n", aptr));
-      /* skip over leading whitespace */
-      while (isspace (*line)) line++;
-      if (line >= lmax)
-	break;
-
-      /* if argument starts with ", don't expand it and remove the " */
-      if (*line == '\"')
-	{
-	  KPRINTF (("begin quoted argument at '%s'\n", line));
-	  /* scan for end of quoted argument, this can be either at
-	   * end of argumentline or at a second " */
-	  line++;
-	  next = line;
-	  while (next < lmax && *next != '\"')
-	    {
-	      /* Prevent that the loop terminates due to an escaped quote.
-	       * However, if the character after the quote is a space, then
-	       * it is ambiguous whether or not the quote is escaped or is
-	       * the end of the argument.  Consider what happens when you give
-	       * /bin/sh a 'FS=\' argument.  This gets passed to ixemul.library
-	       * as "FS=\" <other args> */
-	      if ((*next == '\'' || *next == '\\') && next[1] == '\"')
-		{
-		  /* in this case we have to shift the whole remaining
-		   * line one position to the left to skip the 
-		   * escape-character */
-		  bcopy (next + 1, next, (lmax - next) + 1);
-		  --lmax;
-		}
-
-	      ++next;
-	    }
-	  *next = 0;
-	  KPRINTF (("got arg '%s'\n", line));
-	}
-      else
-	{
-          /* strange kind of BCPL-quoting, if you want to get a " thru,
-           * you have to quote it with a ', eq. HELLO'"WORLD'" will preserve
-           * the " inside the argument. Since hardly anyone knows this
-           * "feature", I allow for the more common Unix-like escaping, ie
-           * \" will give you the same effect as '". */
-          if ((*line == '\'' || *line == '\\') && line[1] == '\"')
-            {
-  	      KPRINTF (("found escaped quote at '%s'\n", line));
-  	      line++;
-  	    }
-	  /* plain, vanilla argument.. */
-	  next = line + 1;
-	  /* check, whether we have to run thru the expander, or
-	   * if we rather can just copy over the whole argument */
-	  do_expand = iswild (*line);
-	  /* skip over element and make it 0-terminated .. */
-	  while (next < lmax && !isspace (*next))
-	    {
-	      do_expand |= iswild (*next);
-	      if ((*next == '\'' || *next == '\\') && next[1] == '\"')
-		{
-		  bcopy (next + 1, next, (lmax - next) + 1);
-		  --lmax;
-		}
-
-	      ++next;
-	    }
-	  *next = 0;
-	}
+      if (!quoted)
+        for (cp = line; *cp; cp++)
+          do_expand |= iswild (*cp);
 
       if (expand_cmd_line && do_expand)
 	{
@@ -410,7 +429,6 @@ __ix_cli_parse(struct Process *this_proc, long alen, char *_aptr,
 	}
 
       narg = (struct Argument *) ArgList.al_list.tail;
-      line = next + 1;
     } /* for */
 
   /* prepend the program name */

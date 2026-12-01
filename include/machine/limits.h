@@ -1,3 +1,4 @@
+/* Modified 2026-10-04 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*	$NetBSD: limits.h,v 1.9 1994/10/26 07:50:48 cgd Exp $	*/
 
 /*
@@ -39,10 +40,10 @@
 #define _MACHINE_LIMITS_H_
 
 #define	CHAR_BIT	8		/* number of bits in a char */
-#define	MB_LEN_MAX	1		/* no multibyte characters */
+#define	MB_LEN_MAX	4		/* UTF-8 (libixcompat's LC_CTYPE, UP-Term) */
 
-#define	SCHAR_MIN	(-0x7f-1)	/* max value for a signed char */
-#define	SCHAR_MAX	0x7f		/* min value for a signed char */
+#define	SCHAR_MIN	(-0x7f-1)	/* min value for a signed char */
+#define	SCHAR_MAX	0x7f		/* max value for a signed char */
 
 #define	UCHAR_MAX	0xff		/* max value for an unsigned char */
 #define	CHAR_MAX	0x7f		/* max value for a char */
@@ -60,10 +61,17 @@
 #define	LONG_MAX	0x7fffffffL	/* max value for a long */
 #define	LONG_MIN	(-0x7fffffffL-1)	/* min value for a long */
 
-/* C99 (UP-Term) */
-#define	ULLONG_MAX	0xffffffffffffffffULL	/* max value for an unsigned long long */
-#define	LLONG_MAX	0x7fffffffffffffffLL	/* max value for a long long */
-#define	LLONG_MIN	(-0x7fffffffffffffffLL-1)	/* min value for a long long */
+#ifndef LLONG_MAX
+#define	LLONG_MAX	0x7fffffffffffffffLL
+#endif
+
+#ifndef LLONG_MIN
+#define	LLONG_MIN	(-LLONG_MAX - 1LL)
+#endif
+
+#ifndef ULLONG_MAX
+#define	ULLONG_MAX	0xffffffffffffffffULL
+#endif
 
 #if !defined(_ANSI_SOURCE)
 #define SSIZE_MAX	INT_MAX		/* max value for a ssize_t */
@@ -71,9 +79,9 @@
 #if !defined(_POSIX_SOURCE) && !defined(_XOPEN_SOURCE)
 #define SIZE_T_MAX	UINT_MAX	/* max value for a size_t */
 
-#define	UQUAD_MAX	0xffffffffffffffffULL		/* max unsigned quad */
-#define	QUAD_MAX	0x7fffffffffffffffLL		/* max signed quad */
-#define	QUAD_MIN	(-0x7fffffffffffffffLL-1)	/* min signed quad */
+#define	UQUAD_MAX	0xffffffffffffffffULL	/* max unsigned quad */
+#define	QUAD_MAX	0x7fffffffffffffffLL	/* max signed quad */
+#define	QUAD_MIN	(-QUAD_MAX-1LL)		/* min signed quad */
 
 #endif /* !_POSIX_SOURCE && !_XOPEN_SOURCE */
 #endif /* !_ANSI_SOURCE */

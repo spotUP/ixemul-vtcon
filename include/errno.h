@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  * Copyright (c) 1982, 1986, 1989 Regents of the University of California.
  * All rights reserved.
@@ -102,6 +103,7 @@ extern int *ixemul_errno;
 #define	EPROTONOSUPPORT	43		/* Protocol not supported */
 #define	ESOCKTNOSUPPORT	44		/* Socket type not supported */
 #define	EOPNOTSUPP	45		/* Operation not supported on socket */
+#define	ENOTSUP		EOPNOTSUPP	/* POSIX; may equal EOPNOTSUPP (libarchive 3.8.9) */
 #define	EPFNOSUPPORT	46		/* Protocol family not supported */
 #define	EAFNOSUPPORT	47		/* Address family not supported by protocol family */
 #define	EADDRINUSE	48		/* Address already in use */
@@ -157,6 +159,8 @@ extern int *ixemul_errno;
  * (tmux's imsg); FreeBSD's numbers (UP-Term) */
 #define	EOVERFLOW	84		/* Value too large to be stored in data type */
 #define	EBADMSG		89		/* Bad message */
+/* set by libixcompat's UTF-8 conversions (<wchar.h>) */
+#define	EILSEQ		86		/* Illegal byte sequence */
 
 #ifdef _KERNEL
 /* pseudo-errors returned inside kernel to modify return to process */
