@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  * Copyright (c) 1983, 1990 Regents of the University of California.
  * All rights reserved.
@@ -34,6 +35,10 @@
 #if defined(LIBC_SCCS) && !defined(lint)
 static char sccsid[] = "@(#)inet_addr.c 5.10 (Berkeley) 2/24/91";
 #endif /* LIBC_SCCS and not lint */
+
+/* usetup: the library's own header, not whichever file all.c put first */
+#define _KERNEL
+#include "ixemul.h"
 
 #include <sys/param.h>
 #include <netinet/in.h>

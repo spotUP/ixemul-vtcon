@@ -1,3 +1,4 @@
+/* Modified 2026-10-07 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -19,11 +20,22 @@
  *  Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+/*
+ * ix_open.c,v
+ *
+ * Revision 1.1  2026/08/05  ChatGPT modifications (JJ)
+ *
+ *    Close a successfully opened per-process ixnet.library instance when
+ *    later ix_open() initialization fails, so its private SocketBase,
+ *    signal bits and ixnet state are not leaked.
+ */
+
 #define _KERNEL
 #include "ixemul.h"
 #include "kprintf.h"
 
 #include <hardware/intbits.h>
+#include <dos/var.h>
 #include <exec/memory.h>
 #include <string.h>
 
@@ -125,7 +137,8 @@ ix_open (struct ixemul_base *ixbase)
 
       /* ixnet.library is loaded iff ixbase->ix_network_type != IX_NETWORK_NONE */
       if (ixbase->ix_network_type != IX_NETWORK_NONE)
-	ix_u->u_ixnetbase = OpenLibrary("ixnet.library", 44);  // Let ixnet check if the ixnet version matches ours
+	ix_u->u_ixnetbase = OpenLibrary("ixnet.library", 44);
+          /* ixnet validates that its version matches ixemul. */
 
       me->tc_Launch    = launch_glue;
       me->tc_Switch    = switch_glue;
@@ -147,6 +160,8 @@ ix_open (struct ixemul_base *ixbase)
       
       /* the CD storage. since 0 is a valid value for a lock, we use -1 */
       ix_u->u_startup_cd = (BPTR)-1;
+      ix_u->u_wb_cd = 0;
+      ix_u->u_wb_cd_saved = 0;
 
       /* support for subprocesses a la Unix */
 
@@ -169,6 +184,22 @@ ix_open (struct ixemul_base *ixbase)
       ix_u->u_a4_pointers_size = A4_POINTERS;
 
       ix_u->u_cmask = 0022; /* default, see manpage for umask() */
+      {
+        /* A parent that is not an ixemul program (a native shell such as
+         * vsh) cannot call umask() for the commands it starts: it hands the
+         * mask over as the local variable UMASK, an octal number, which a
+         * Shell's SetVar / a CreateNewProc copy passes on. */
+        char mbuf[16];
+        long n = GetVar ("UMASK", mbuf, sizeof (mbuf), GVF_LOCAL_ONLY);
+        if (n > 0 && n <= 4)
+          {
+            int m = 0, i;
+            for (i = 0; i < n && mbuf[i] >= '0' && mbuf[i] <= '7'; i++)
+              m = m * 8 + (mbuf[i] - '0');
+            if (i == n && m <= 0777)
+              ix_u->u_cmask = m;
+          }
+      }
 
       if (ix_u->u_sync_mp && ix_u->u_select_mp)
         {
@@ -215,6 +246,12 @@ ix_open (struct ixemul_base *ixbase)
       FreeSignal (ix_u->u_sleep_sig);
       FreeSignal (ix_u->u_pipe_sig);
       FreeSignal (ix_u->p_zombie_sig);
+
+      if (ix_u->u_ixnetbase)
+        {
+          CloseLibrary(ix_u->u_ixnetbase);
+          ix_u->u_ixnetbase = NULL;
+        }
 
       /* all_free() MUST come before we remove the pointer to u */
       all_free ();

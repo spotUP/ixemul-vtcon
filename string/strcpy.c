@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*-
  * Copyright (c) 1990 The Regents of the University of California.
  * All rights reserved.
@@ -24,12 +25,12 @@
 #include "defs.h"
 
 ENTRY(strcpy)
-asm("
-	movl	sp@(8),a0		/* a0 = fromaddr */
-	movl	sp@(4),d0		/* return value is toaddr */
-	movl	d0,a1			/* a1 = toaddr */
-strcpyloop:
-	movb	a0@+,a1@+		/* copy a byte */
-	jne	strcpyloop		/* copied non-null, keep going */
-	rts
+asm("\n\
+	movl	sp@(8),a0		/* a0 = fromaddr */\n\
+	movl	sp@(4),d0		/* return value is toaddr */\n\
+	movl	d0,a1			/* a1 = toaddr */\n\
+strcpyloop:\n\
+	movb	a0@+,a1@+		/* copy a byte */\n\
+	jne	strcpyloop		/* copied non-null, keep going */\n\
+	rts\n\
 ");

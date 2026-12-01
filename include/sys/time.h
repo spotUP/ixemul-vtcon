@@ -1,3 +1,4 @@
+/* Modified 2026-09-30 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*	$NetBSD: time.h,v 1.16 1995/06/15 23:08:11 cgd Exp $	*/
 
 /*
@@ -59,21 +60,25 @@ struct timeval {
 /*
  * Structure defined by POSIX.4 to be like a timeval.
  */
+#ifndef _STRUCT_TIMESPEC_DECLARED
+#define _STRUCT_TIMESPEC_DECLARED
 struct timespec {
-	time_t	tv_sec;		/* seconds (POSIX name; UP-Term) */
-	long	tv_nsec;	/* and nanoseconds */
+	time_t	tv_sec;		/* seconds */
+	long	tv_nsec;	/* nanoseconds */
 };
-/* the 4.4BSD-Lite names ixemul used, for code written against them */
+#endif
+/* the 4.4BSD-Lite names ixemul used before 80.x, for code written
+   against them (UP-Term) */
 #define	ts_sec	tv_sec
 #define	ts_nsec	tv_nsec
 
 #define	TIMEVAL_TO_TIMESPEC(tv, ts) {					\
-	(ts)->ts_sec = (tv)->tv_sec;					\
-	(ts)->ts_nsec = (tv)->tv_usec * 1000;				\
+	(ts)->tv_sec = (tv)->tv_sec;					\
+	(ts)->tv_nsec = (tv)->tv_usec * 1000;				\
 }
 #define	TIMESPEC_TO_TIMEVAL(tv, ts) {					\
-	(tv)->tv_sec = (ts)->ts_sec;					\
-	(tv)->tv_usec = (ts)->ts_nsec / 1000;				\
+	(tv)->tv_sec = (ts)->tv_sec;					\
+	(tv)->tv_usec = (ts)->tv_nsec / 1000;				\
 }
 
 struct timezone {

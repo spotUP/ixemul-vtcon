@@ -1,3 +1,4 @@
+/* Modified 2026-10-07 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixnet.library for the Amiga.
  *  Copyright (C) 1996 Jeff Shepherd
@@ -22,6 +23,23 @@
  *
  */
 
+/*
+ * misc.c,v
+ *
+ * Revision 1.2  2026/08/05  ChatGPT modifications (JJ)
+ *
+ *    Guard AmiTCP usergroup calls with the actual usergroup.library base.
+ *    Roadshow without that optional library now keeps the existing local
+ *    umask implementation and returns NULL for unavailable crypt().
+ */
+
+/*
+ * Revision 1.1 2026/06/08 ChatGPT modifications (JJ)
+ *  Align ixnet sethostname() prototype with <unistd.h>.
+ *  The length argument is now size_t instead of int, and the local
+ *  bounded copy length uses size_t as well.
+ *  No behavioural change intended.
+ */
 
 /* stubs for group-file access functions */
 
@@ -71,13 +89,13 @@ int gethostname (char *name, int namelen)
 
 static char hostname[MAXHOSTNAMELEN] = "localhost";
 
-int sethostname (const char *name, int namelen)
+int sethostname (const char *name, size_t namelen)
 {
   usetup;
   struct ixnet *p = (struct ixnet *)u.u_ixnet;
 
   if (p->u_networkprotocol != IX_NETWORK_AMITCP) {
-    int len = namelen < sizeof (hostname) - 1 ? namelen : sizeof (hostname) - 1;
+    size_t len = namelen < sizeof (hostname) - 1 ? namelen : sizeof (hostname) - 1;
 
     strncpy (hostname, name, len);
     hostname[len] = 0;
@@ -90,7 +108,8 @@ char *crypt (const char *key, const char *setting)
   usetup;
   struct ixnet *p = (struct ixnet *)u.u_ixnet;
 
-  if (p->u_networkprotocol == IX_NETWORK_AMITCP)
+  if (p->u_networkprotocol == IX_NETWORK_AMITCP &&
+      p->u_UserGroupBase)
     return UG_crypt(key,setting);
   return NULL;
 }
@@ -100,23 +119,24 @@ umask (mode_t mode)
 {
     usetup;
     register struct ixnet *p = (struct ixnet *)u.u_ixnet;
+    int md = (int)mode;
+    mode_t res;
 
-    if (p->u_networkprotocol == IX_NETWORK_AMITCP) {
-        return UG_umask(mode);
+    if (md < 0 || (int)md > 0777) {
+        errno = EINVAL;
+        KPRINTF (("&errno = %lx, errno = %ld\n", &errno, errno));
+        return -1;
     }
-    else {
-        int md = (int)mode;
-        mode_t res;
-        if (md < 0 || (int)md > 0777) {
-	    errno = EINVAL;
-	    KPRINTF (("&errno = %lx, errno = %ld\n", &errno, errno));
-	    return -1;
-	}
 
-	/* one day I'll use this field ;-)) */
-	mode &= ((1<<9)-1);
-	res = u.u_cmask;
-	u.u_cmask = mode;
-	return res;
-    }
+    /* u_cmask is the mask open(), mkdir() and fstat() apply, and the one a
+     * program starts with (UMASK, ix_open.c): it is the process's mask
+     * whichever network stack is there. usergroup.library keeps a mask of
+     * its own (0 at start); asking it alone left umask() reporting 0 and
+     * open() applying 022. It is told as well. */
+    res = u.u_cmask;
+    u.u_cmask = mode;
+    if (p->u_networkprotocol == IX_NETWORK_AMITCP &&
+        p->u_UserGroupBase)
+        UG_umask(mode);
+    return res;
 }

@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -86,8 +87,14 @@
 
 #else  /* C-part */
 
+/* the library keeps the legacy struct stat; the versioned one is library/stat50.c's business */
+#define __IX_OLD_STAT 1
 #include <inline/stubs.h>
 #include <sys/types.h>
+
+#ifndef __builtin_expect
+#define __builtin_expect(x, y) (x)
+#endif
 
 #define _SIZE_T
 
@@ -113,6 +120,11 @@
 
 #include <user.h>
 #include <errno.h>
+
+/* Global TTY CR/LF mapping flags (used by __read.c, __write.c, __tioctl.c) */
+#define IXTTY_MAP_NL_TO_CR     0x0100
+#define IXTTY_MAP_CR_TO_NL     0x0200
+#define IXTTY_MAP_NL_TO_CRLF   0x0400
 
 extern struct ixlist timer_wait_queue;
 extern struct ixlist timer_ready_queue;
@@ -324,37 +336,49 @@ struct lockinfo
   int result;
 };
 
+/* IoErr() of a create whose name the handler would shorten (RAM: on
+ * OS 3.1 keeps 30 characters); __ioerr_to_errno gives ENAMETOOLONG.
+ * __name_truncated and __name_delete are in __plock.c (UP-Term). */
+#define IX_ERROR_NAME_TOO_LONG 7272
+int  __name_truncated (struct StandardPacket *, struct MsgPort *, BPTR, BPTR);
+void __name_delete (struct StandardPacket *, struct MsgPort *, BPTR, BPTR);
+
+/* The stack pointers and SR are machine state the compiler cannot see:
+ * "memory" makes each a barrier, so gcc 3+ do not move them across calls
+ * (sig_launch compared the usp from before psig() pushed a signal frame,
+ * and the task hung with gcc 16 -O2; UP-Term). */
 static inline u_int get_usp (void) 
 { 
   u_int res;
 
-  asm volatile ("movel	usp,%0" : "=a" (res));
+  asm volatile ("movel	usp,%0" : "=a" (res) : : "memory");
   return res;
 }
 
 static inline void set_usp (u_int new_usp)
 {
-  asm volatile ("movel  %0,usp" : /* no output */ : "a" (new_usp));
+  asm volatile ("movel  %0,usp" : /* no output */ : "a" (new_usp) : "memory");
 }
 
 static inline u_int get_sp (void) 
 { 
   u_int res;
 
-  asm volatile ("movel	sp,%0" : "=a" (res));
+  asm volatile ("movel	sp,%0" : "=a" (res) : : "memory");
   return res;
 }
 
 static inline void set_sp (u_int new_sp)
 {
-  asm volatile ("movel  %0,sp" : /* no output */ : "a" (new_sp));
+  asm volatile ("movel  %0,sp" : /* no output */ : "a" (new_sp) : "memory");
 }
 
 static inline u_short get_sr (void) 
 { 
   u_short res;
 
-  asm volatile ("movew	sr,%0" : "=g" (res));
+  /* SR moves to a data register or memory only ("=g" let gcc 16 pick a0) */
+  asm volatile ("movew	sr,%0" : "=dm" (res) : : "memory");
   return res;
 }
 

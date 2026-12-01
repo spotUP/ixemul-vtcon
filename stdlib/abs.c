@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*-
  * Copyright (c) 1990 The Regents of the University of California.
  * All rights reserved.
@@ -26,10 +27,10 @@
 #include "defs.h"
 
 ENTRY(abs)
-asm("
-	movl	sp@(4),d0
-	jge	L1
-	negl	d0
-L1:
-	rts
+asm("\n\
+	movl	sp@(4),d0\n\
+	jge	Labs_done\n\
+	negl	d0\n\
+Labs_done:\n\
+	rts\n\
 ");

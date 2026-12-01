@@ -1,3 +1,4 @@
+/* Modified 2026-10-13 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -305,7 +306,11 @@ sendsig (struct user *p, sig_t catcher, int sig, int mask, unsigned code, void *
 
   oonstack = p->u_onstack;
 
-  if (!p->u_onstack && (p->u_sigonstack & sigmask(sig)))
+  /* The signal stack only when sigstack() gave one (4.4BSD's SAS_ALTSTACK).
+     SA_ONSTACK alone, which Python sets on every handler it installs, runs
+     the handler on the current stack: with no sigstack the frame went just
+     below address 0 and the machine went down (Ctrl-C in python3). */
+  if (!p->u_onstack && p->u_sigsp && (p->u_sigonstack & sigmask(sig)))
     {
       p->u_onstack = 1;
       usp = (u_int) p->u_sigsp;
@@ -520,19 +525,24 @@ setrun (struct Task *t)
    *       return from a kill() to yourself, before the signal handler had a
    *       chance to react accordingly to the signal..
    */
+  /* Supervisor() (exec -30) may change d0, d1, a0 and a1: all of them are
+   * clobbers, or a caller this is inlined into (sig_launch, gcc 16 -O2)
+   * keeps live values in d0/d1 across it and the task hangs (UP-Term).
+   * The labels carry %= so each inlined copy has its own. sr comes back
+   * in a data register: a5 is borrowed here. */
   asm volatile (" \n\
     movel a5,a0\n\
-    lea	  L_get_sr,a5\n\
+    lea	  L_get_sr%=,a5\n\
     movel 4:w,a6\n\
     jsr	  a6@(-0x1e)\n\
     movel a1,%0\n\
-    bra	  L_skip\n\
-L_get_sr:\n\
+    bra	  L_skip%=\n\
+L_get_sr%=:\n\
     movew sp@,a1	| get sr register from the calling function\n\
     rte\n\
-L_skip:\n\
+L_skip%=:\n\
     movel a0,a5\n\
-	" : "=g" (sr) : : "a0", "a1", "a6");
+	" : "=d" (sr) : : "d0", "d1", "a0", "a1", "a6", "cc", "memory");
 
   /* Don't force context switch if:
      o  running in Supervisor mode
@@ -565,6 +575,17 @@ L_skip:\n\
         }
       else if (p->p_stat == SSLEEP || p->p_wchan == (caddr_t) select)
         Signal (t, 1<<p->u_sleep_sig);
+      /* Another task that is in none of ixemul's own waits may be blocked in
+       * a native Wait() (curl's bsdsocket WaitSelect, Curl_amiga_select): it
+       * never runs sig_launch until something in its wait mask arrives, so a
+       * SIGINT from kill() stayed pending while curl waited out a slow server
+       * (RJ.7, 2026-10-29). Such waits break on SIGBREAKF_CTRL_C, and
+       * sig_launch maps that break to the same SIGINT, so a pending, unmasked
+       * SIGINT wakes it exactly as a typed Ctrl-C does. */
+      else if (t != me
+               && (p->p_sig & ~p->p_sigmask & sigmask (SIGINT))
+               && (t->tc_SigWait & SIGBREAKF_CTRL_C))
+        Signal (t, SIGBREAKF_CTRL_C);
         
       Permit();
       return;

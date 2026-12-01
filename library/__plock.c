@@ -1,3 +1,4 @@
+/* Modified 2026-10-02 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -18,6 +19,17 @@
  */
 
 /*
+ * __plock.c,v
+ *
+ * Revision 1.1  2026/08/02  ChatGPT modifications (JJ)
+ *
+ *    Added separate input and output buffers for
+ *    ACTION_READ_LINK for SFS compatibility.
+ *    Added safe and optimized pseudoterminal name
+ *    validation.
+ */
+
+/*
  * Lock() and LLock() emulation. Takes care of expanding paths that contain
  * symlinks. 
  * Call __plock() if you need a lock to the parent directory as used in
@@ -27,6 +39,7 @@
 #define _KERNEL
 #include "ixemul.h"
 #include "kprintf.h"
+#include "vol_path.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -59,12 +72,24 @@ static int readlink(struct lockinfo *info)
 {
   usetup;
   struct StandardPacket *sp = &info->sp;
+  unsigned int len;
+  char buf[256];
+
+  /*
+   * SFS doesn't like it if dp_Arg2 == dp_Arg3.  Copy only the
+   * actual BSTR contents; unlike strncpy(), this does not zero-fill
+   * the rest of the 256-byte buffer.
+   */
+  len = (unsigned char)info->str[0];
+  if (len)
+    bcopy(info->str + 1, buf, len);
+  buf[len] = '\0';
 
   sp->sp_Pkt.dp_Port = __srwport;
   sp->sp_Pkt.dp_Type = ACTION_READ_LINK;
   sp->sp_Pkt.dp_Arg1 = info->parent_lock;
-  sp->sp_Pkt.dp_Arg2 = (long)info->str + 1; /* read as cstr */
-  sp->sp_Pkt.dp_Arg3 = (long)info->str + 1; /* write as cstr, same place */
+  sp->sp_Pkt.dp_Arg2 = (long)buf;           /* read as cstr */
+  sp->sp_Pkt.dp_Arg3 = (long)info->str + 1; /* write as cstr */
   sp->sp_Pkt.dp_Arg4 = 255; /* what a BSTR can address */
 
   PutPacket(info->handler, sp);
@@ -75,17 +100,38 @@ static int readlink(struct lockinfo *info)
 
 int is_pseudoterminal(char *name)
 {
-  int i = 1;
+  int prefix;
 
-  if (!memcmp(name, "/dev/", 5) || !(i = memcmp(name, "dev:", 4)))
+  if (!name)
+    return 0;
+
+  /*
+   * Compare one character at a time.  C's short-circuit evaluation
+   * stops at the first mismatch or terminating null byte, avoiding
+   * both library calls and reads beyond short strings.
+   */
+  if (name[0] == '/' && name[1] == 'd' && name[2] == 'e'
+      && name[3] == 'v' && name[4] == '/')
     {
-      if (i)
-        name++;
-      if ((name[4] == 'p' || name[4] == 't') && name[5] == 't'
-          && name[6] == 'y' && name[7] >= 'p' && name[7] <= 'u'
-          && strchr("0123456789abcdef", name[8]) && !name[9])
-        return i + 4;
+      name += 5;
+      prefix = 5;
     }
+  else if (name[0] == 'd' && name[1] == 'e'
+           && name[2] == 'v' && name[3] == ':')
+    {
+      name += 4;
+      prefix = 4;
+    }
+  else
+    return 0;
+
+  if ((name[0] == 'p' || name[0] == 't') && name[1] == 't'
+      && name[2] == 'y' && name[3] >= 'p' && name[3] <= 'u'
+      && ((name[4] >= '0' && name[4] <= '9')
+          || (name[4] >= 'a' && name[4] <= 'f'))
+      && name[5] == '\0')
+    return prefix;
+
   return 0;
 }
 
@@ -267,6 +313,9 @@ static int get_component(struct lockinfo *info)
   }
 
   len = sep - name;
+  /* a BSTR holds 255: a longer component is refused, never copied into str[257] */
+  if (len > 255)
+    return -1;
   if (len)
     bcopy(name, str + 1, len);
   *str = len;
@@ -310,6 +359,11 @@ static int resolve_name_on_device(struct lockinfo *info, int (*last_func)(), voi
     }
 
     is_last = get_component(info);
+    if (is_last < 0)
+    {
+      SetIoErr(IX_ERROR_NAME_TOO_LONG);
+      return DONE;
+    }
     info->sp.sp_Pkt.dp_Port = __srwport;
     error = FALSE;
 
@@ -475,7 +529,10 @@ static void unslashify(char *name)
   char *oname = name;
 
   if (index (name, ':'))
-    return;
+    {
+      ix_vol_slashes (name);
+      return;
+    }
 
   while (oname[0] == '/' &&
          (oname[1] == '/' || !memcmp(oname + 1, "./", 2) || !memcmp(oname + 1, "../", 3)))
@@ -529,3 +586,112 @@ static void unslashify(char *name)
     }
 }
 
+
+/*
+ * Names a handler shortens (UP-Term, 2026-10-17). A handler may keep only
+ * the first N characters of a name and match lookups on those N as well:
+ * RAM: on OS 3.1 keeps 30, so a create of a 38-character name succeeds
+ * under its first 30 characters and a later lookup of a different
+ * 38-character name with the same 30 finds that object (git's loose
+ * objects on RAM:). AmigaOS 3.x has no packet that gives a handler's name
+ * length, so the name the handler stored is compared with the one asked
+ * for.
+ *
+ * __name_truncated: 1 when the object NAME (a BSTR) in DIR exists and the
+ * handler stored it under a shorter name that is a case-insensitive prefix
+ * of NAME, 0 when it exists under the whole name, -1 when it does not
+ * exist or cannot be examined (a console, a soft link). A new directory
+ * (exclusive lock) and a hard link (examines as its target) are looked up
+ * in DIR's entries instead. Uses SP for the
+ * locate packet; the caller sets SP's results again after it.
+ */
+/*
+ * __name_listed: the stored name of WANT (a BSTR) read from DIR's entries,
+ * for when the object's own lock cannot give it. 0 when DIR lists the
+ * whole name, 1 when it lists only a shorter case-insensitive prefix of
+ * it, -1 when neither or DIR cannot be examined. FIB is the caller's
+ * longword-aligned buffer.
+ */
+static int
+__name_listed (BPTR dir, unsigned char *want, struct FileInfoBlock *fib)
+{
+  int want_len = want[0], have_len, res = -1;
+
+  if (! dir || ! Examine (dir, fib))
+    return -1;
+  while (ExNext (dir, fib))
+    {
+      have_len = strlen (fib->fib_FileName);
+      if (have_len > want_len
+          || strncasecmp (fib->fib_FileName, (char *) want + 1, have_len))
+        continue;
+      if (have_len == want_len)
+        return 0;
+      res = 1;
+    }
+  return res;
+}
+
+int
+__name_truncated (struct StandardPacket *sp, struct MsgPort *handler,
+                  BPTR dir, BPTR name)
+{
+  char fibbuf[sizeof (struct FileInfoBlock) + 3];
+  usetup;
+  struct FileInfoBlock *fib = (struct FileInfoBlock *)
+                               (((long) fibbuf + 3) & ~3L);
+  unsigned char *want = BTOCPTR (name);
+  int want_len = want[0], have_len, res = -1;
+  BPTR lock;
+
+  sp->sp_Pkt.dp_Port = __srwport;
+  sp->sp_Pkt.dp_Type = ACTION_LOCATE_OBJECT;
+  sp->sp_Pkt.dp_Arg1 = dir;
+  sp->sp_Pkt.dp_Arg2 = name;
+  sp->sp_Pkt.dp_Arg3 = ACCESS_READ;
+  PutPacket (handler, sp);
+  __wait_sync_packet (sp);
+  lock = sp->sp_Pkt.dp_Res1;
+  if (! lock)
+    {
+      /* a new directory is held under CreateDir's exclusive lock */
+      if (sp->sp_Pkt.dp_Res2 == ERROR_OBJECT_IN_USE)
+        return __name_listed (dir, want, fib);
+      return -1;
+    }
+
+  /* dos.library's Examine gives fib_FileName as a C string */
+  if (Examine (lock, fib))
+    {
+      have_len = strlen (fib->fib_FileName);
+      if (have_len == want_len
+          && ! strncasecmp (fib->fib_FileName, (char *) want + 1, have_len))
+        res = 0;
+      else if (have_len < want_len
+               && ! strncasecmp (fib->fib_FileName, (char *) want + 1,
+                                 have_len))
+        res = 1;
+      else
+        res = 2;
+    }
+  UnLock (lock);
+  /* a hard link examines as its target, so its name is in DIR only */
+  if (res == 2)
+    res = __name_listed (dir, want, fib);
+  return res;
+}
+
+/* Deletes NAME in DIR again after __name_truncated found it shortened. */
+void
+__name_delete (struct StandardPacket *sp, struct MsgPort *handler,
+               BPTR dir, BPTR name)
+{
+  usetup;
+
+  sp->sp_Pkt.dp_Port = __srwport;
+  sp->sp_Pkt.dp_Type = ACTION_DELETE_OBJECT;
+  sp->sp_Pkt.dp_Arg1 = dir;
+  sp->sp_Pkt.dp_Arg2 = name;
+  PutPacket (handler, sp);
+  __wait_sync_packet (sp);
+}

@@ -1,3 +1,4 @@
+/* Modified 2026-09-29 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -15,6 +16,16 @@
  *  You should have received a copy of the GNU Library General Public
  *  License along with this library; if not, write to the Free
  *  Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ *
+ *
+ * Revision 1.3  2026/07/27  ChatGPT modifications (JJ)
+ *  - Added f_fs_blocksize for cached filesystem block size used by fstat().
+ *
+ * Revision 1.2  2026/05/31  ChatGPT modifications (JJ)
+ *  - Added per-file inline filename storage to struct file.
+ *  - Added f_name_buf[256] for short pathnames.
+ *  - Added f_name_inline ownership flag to distinguish inline storage
+ *    from heap-allocated f_name.
  */
 
 #ifndef _SYS_FILE_H
@@ -57,6 +68,9 @@ struct tty_glue {
 
 struct file {
   char *f_name;	     /* the name as used with open() */
+  char f_name_buf[256];
+  int  f_name_inline;
+  long f_fs_blocksize; /* cached filesystem block size, 0 if unknown */
   int f_stb_dirty,   /* gets == 1, if changes have been made to 'stb' */
       f_type,	     /* can be a file or some amiga..devices */
       f_flags,	     /* see fcntl.h */
@@ -100,6 +114,14 @@ struct file {
   struct StandardPacket f_select_sp; /* for the select() function */
   struct stat f_stb;    /* file-params at open-time, or after changes to fd */
   int	f_sync_flags;	/* for process synchronization */
+  /* DTYPE_FILE only: an lseek() target past end of file that the AmigaDOS
+   * handle cannot hold (Seek() past EOF is ERROR_SEEK_ERROR). lseek() leaves
+   * the handle at EOF and keeps the target here; the next write() zero-fills
+   * EOF..target first, read() returns 0 (EOF) meanwhile, and lseek(SEEK_CUR)
+   * counts from it. POSIX: lseek() changes the offset, never the size.
+   * 0 = none (a pending target is always > EOF >= 0, so 0 never is one).
+   * Kept last so f_sp keeps its long alignment (see the WARNING above). */
+  int	f_seek_pending;
 };
 
 

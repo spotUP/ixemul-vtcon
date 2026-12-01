@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -29,6 +30,20 @@
  *  Initial revision
  *
  */
+
+/*
+ * Revision 1.3  2026/06/22  ChatGPT modifications (JJ)
+ *
+ * Minimal safety fixes for getfsstat() and fstatfs().
+ *
+ * - Treat a negative getfsstat() buffer size as an empty buffer to avoid
+ *   signed/unsigned comparison problems against sizeof().
+ * - Validate the file descriptor range in fstatfs() before indexing
+ *   u.u_ofile[].
+ *
+ * Normal statfs(), fstatfs() and getfsstat() semantics unchanged.
+ */
+
 
 #define _KERNEL
 #include "ixemul.h"
@@ -158,6 +173,9 @@ getfsstat (struct statfs *buf, long bufsize, int flags)
   struct InfoData *info;
   struct StandardPacket *sp;
 
+  if (bufsize < 0)
+    bufsize = 0;
+
   /* could probably use less drastic measures under 2.0... */
   Forbid ();
   dl = DOSBase;
@@ -213,7 +231,7 @@ int
 fstatfs (int fd, struct statfs *buf)
 {
   usetup;
-  struct file *f = u.u_ofile[fd];
+  struct file *f;
   struct DosLibrary *dl;
   struct RootNode *rn;
   struct DosInfo *di;
@@ -222,6 +240,8 @@ fstatfs (int fd, struct statfs *buf)
   struct InfoData *info;
   struct StandardPacket *sp;
 
+  if ((unsigned)fd < NOFILE)
+    f = u.u_ofile[fd];
   if ((unsigned)fd < NOFILE && f)
     {
       if (! buf)
@@ -230,6 +250,13 @@ fstatfs (int fd, struct statfs *buf)
 	  KPRINTF (("&errno = %lx, errno = %ld\n", &errno, errno));
           return -1;
         }
+
+      /* a directory: open() read it into memory (convert_dir) and kept its
+         full AmigaDOS path in f_name, so statfs of that path is its file
+         system (libarchive 3.8.9's tar c asked for it: "statfs failed:
+         Operation not supported" on every directory) */
+      if (f->f_type == DTYPE_MEM && f->f_name)
+        return statfs (f->f_name, buf);
 
       if (HANDLER_NIL (f) || f->f_type != DTYPE_FILE)
         {

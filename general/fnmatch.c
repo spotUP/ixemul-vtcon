@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*	$NetBSD: fnmatch.c,v 1.11 1995/02/27 03:43:06 cgd Exp $	*/
 
 /*
@@ -36,6 +37,19 @@
  * SUCH DAMAGE.
  */
 
+/*
+ * Revision 1.12  2026/07/01  Copilot modifications (JJ)
+ * Modernization: remove legacy __P() prototype macros.
+ *
+ * This change updates fnmatch.c to use standard ANSI C function
+ * prototypes instead of the historical BSD __P() macro. The update
+ * is purely syntactic and does not alter behavior, semantics, or
+ * binary compatibility. No functional logic is changed.
+ *
+ * This aligns fnmatch.c with the rest of the ixemul codebase, which
+ * already uses ANSI prototypes exclusively.
+ */
+ 
 #if defined(LIBC_SCCS) && !defined(lint)
 #if 0
 static char sccsid[] = "@(#)fnmatch.c	8.2 (Berkeley) 4/16/94";
@@ -52,17 +66,16 @@ static char rcsid[] = "$NetBSD: fnmatch.c,v 1.11 1995/02/27 03:43:06 cgd Exp $";
 #define _KERNEL
 #include "ixemul.h"
 
+#include <ctype.h>
 #include <fnmatch.h>
 #include <string.h>
 
 #define	EOS	'\0'
 
-static const char *rangematch __P((const char *, int, int));
+static const char *rangematch(const char *pattern, int test, int flags);
 
 int
-fnmatch(pattern, string, flags)
-	const char *pattern, *string;
-	int flags;
+fnmatch(const char *pattern, const char *string, int flags)
 {
 	const char *stringstart;
 	char c, test;
@@ -134,17 +147,17 @@ fnmatch(pattern, string, flags)
 			}
 			/* FALLTHROUGH */
 		default:
-			if (c != *string++)
+			if (c != *string &&
+			    !((flags & FNM_CASEFOLD) &&
+			      tolower((unsigned char)c) == tolower((unsigned char)*string)))
 				return (FNM_NOMATCH);
+			string++;
 			break;
 		}
 	/* NOTREACHED */
 }
 
-static const char *
-rangematch(pattern, test, flags)
-	const char *pattern;
-	int test, flags;
+static const char *rangematch(const char *pattern, int test, int flags)
 {
 	int negate, ok;
 	char c, c2;
@@ -158,6 +171,8 @@ rangematch(pattern, test, flags)
 	 */
 	if ((negate = (*pattern == '!' || *pattern == '^')))
 		++pattern;
+	if (flags & FNM_CASEFOLD)
+		test = tolower((unsigned char)test);
 	
 	for (ok = 0; (c = *pattern++) != ']';) {
 		if (c == '\\' && !(flags & FNM_NOESCAPE))
@@ -171,9 +186,14 @@ rangematch(pattern, test, flags)
 				c2 = *pattern++;
 			if (c2 == EOS)
 				return (NULL);
+			if (flags & FNM_CASEFOLD) {
+				c = tolower((unsigned char)c);
+				c2 = tolower((unsigned char)c2);
+			}
 			if (c <= test && test <= c2)
 				ok = 1;
-		} else if (c == test)
+		} else if (c == test || ((flags & FNM_CASEFOLD) &&
+		    tolower((unsigned char)c) == test))
 			ok = 1;
 	}
 	return (ok == negate ? NULL : pattern);

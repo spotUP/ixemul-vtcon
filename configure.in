@@ -1,3 +1,4 @@
+dnl Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history.
 dnl Process this file with autoconf to produce a configure script.
 dnl
 AC_INIT(libsrc/crt0.c)
@@ -14,5 +15,5 @@ AC_CHECK_HEADER(inline/exec.h, , \
 
 AC_OUTPUT(Makefile general/Makefile library/Makefile libsrc/Makefile
 	  static/Makefile stdio/Makefile stdlib/Makefile string/Makefile
-	  ixnet/Makefile stack/Makefile net/Makefile db/Makefile glue/Makefile
+	  ixnet/Makefile intops/Makefile stack/Makefile net/Makefile db/Makefile glue/Makefile
 	  utils/Makefile man/Makefile)

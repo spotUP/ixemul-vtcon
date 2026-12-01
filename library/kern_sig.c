@@ -1,3 +1,4 @@
+/* Modified 2026-10-07 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*
  *  This file is part of ixemul.library for the Amiga.
  *  Copyright (C) 1991, 1992  Markus M. Wild
@@ -18,6 +19,17 @@
  *  Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  *  $Id: kern_sig.c,v 1.6 1994/07/11 00:32:56 rluebbert Exp $
+ * 
+ *
+ * Revision 1.7  2026/07/23  ChatGPT modifications (JJ)
+ *
+ *  Added lazy installation of the SIGWINCH input.device handler.
+ *
+ *  setsigvec() now installs the handler only when SIGWINCH is assigned
+ *  a real signal handler.  SIG_DFL, SIG_IGN and disposition queries do
+ *  not open input.device.  Installation is performed after Permit(),
+ *  since the packet and device operations may wait.
+ *
  *
  *  $Log: kern_sig.c,v $
  *  Revision 1.6  1994/07/11  00:32:56  rluebbert
@@ -187,6 +199,18 @@ setsigvec (int sig, struct sigaction *sa)
     }
 
   Permit();
+
+  /*
+   * Install the input.device handler only when the process requests
+   * delivery of SIGWINCH to a real signal handler.  Do this outside
+   * Forbid(), since __ix_install_sigwinch() may wait for DOS packets
+   * and synchronous device I/O.
+   */
+  if (sig == SIGWINCH &&
+      sa->sa_handler != SIG_DFL &&
+      sa->sa_handler != SIG_IGN &&
+      !u.u_idev_req)
+    __ix_install_sigwinch();
 }
 
 
@@ -422,29 +446,22 @@ pfind (pid_t p)
     {
       /* have to check if the task really exists */
 
-      struct List *exectasklist;
-      struct Node * execnode;
+      struct Node *execnode;
+      int found;
 
+      /* TaskWait, then TaskReady, then the running task (it is in neither
+       * list). A for loop over ln_Succ ends ON the tail node, never on
+       * NULL, so `found` says whether the walk hit p. */
       Disable();
-      exectasklist = &(SysBase->TaskWait);
-      for (execnode = exectasklist->lh_Head; execnode->ln_Succ;
+      found = ((struct Task *) p == SysBase->ThisTask);
+      for (execnode = SysBase->TaskWait.lh_Head; !found && execnode->ln_Succ;
            execnode = execnode->ln_Succ)
-        {
-          if ((pid_t)execnode == p)
-            break;
-        }
-      if (execnode == NULL)
-        {
-          exectasklist = &(SysBase->TaskReady);
-          for (execnode = exectasklist->lh_Head; execnode->ln_Succ;
-               execnode = execnode->ln_Succ)
-            {
-              if ((pid_t)execnode == p)
-                break;
-            }
-        }
+        found = ((pid_t)execnode == p);
+      for (execnode = SysBase->TaskReady.lh_Head; !found && execnode->ln_Succ;
+           execnode = execnode->ln_Succ)
+        found = ((pid_t)execnode == p);
       Enable();
-      if (execnode == NULL)
+      if (!found)
         return 0;
       t = (struct Task *) p;
       if (t->tc_Node.ln_Type == NT_TASK ||
@@ -765,17 +782,17 @@ issig(struct user *p)	/* called in SUPERVISOR */
 
   asm volatile (" \n\
     movel a5,a0\n\
-    lea	  Lget_sr,a5\n\
+    lea	  L_get_sr%=,a5\n\
     movel 4:w,a6\n\
     jsr	  a6@(-0x1e)\n\
     movel a1,%0\n\
-    bra	  Lskip\n\
-Lget_sr:\n\
+    bra	  L_skip%=\n\
+L_get_sr%=:\n\
     movew sp@,a1	| get sr register from the calling function\n\
     rte\n\
-Lskip:\n\
+L_skip%=:\n\
     movel a0,a5\n\
-	" : "=g" (sr) : : "a0", "a1", "a6");
+	" : "=d" (sr) : : "d0", "d1", "a0", "a1", "a6", "cc", "memory");
 
   if (p->u_mask_state)
     {

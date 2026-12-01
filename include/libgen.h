@@ -1,6 +1,3 @@
-/* libgen.h for the ixemul SDK (UP-Term): basename and dirname, from
- * libixcompat.a (ixemul 48.2 has neither; without this header the
- * toolchain's newlib <libgen.h> was found and does not compile here). */
 #ifndef _LIBGEN_H_
 #define _LIBGEN_H_
 

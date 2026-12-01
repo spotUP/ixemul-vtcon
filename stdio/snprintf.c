@@ -36,6 +36,14 @@
  * SUCH DAMAGE.
  */
 
+/*
+ *  Revision 1.5  2026/06/07  JJ
+ *  - Let vsnprintf() handle n == 0.  The previous code returned EOF
+ *    before formatting, bypassing the zero-sized __SSTR FILE path
+ *    used to count formatted output without writing.
+ *    snprintf() is now a thin wrapper around vsnprintf().
+ */
+
 #if defined(LIBC_SCCS) && !defined(lint)
 #if 0
 static char sccsid[] = "@(#)snprintf.c	8.1 (Berkeley) 6/4/93";
@@ -65,29 +73,14 @@ snprintf(str, n, fmt, va_alist)
 #endif
 {
 	int ret;
-	char scratch;
 	va_list ap;
-	FILE f;
 
-	/* C99: size 0 writes nothing (str may be NULL) and still returns the
-	   length the whole output needs -- how asprintf and friends measure
-	   (4.4BSD returned EOF: tmux took it for "out of memory"; UP-Term) */
-	if (n == 0) {
-		str = &scratch;
-		n = 1;
-	}
-	if ((int)n < 1)
-		return (EOF);
 #if __STDC__
 	va_start(ap, fmt);
 #else
 	va_start(ap);
 #endif
-	f._flags = __SWR | __SSTR;
-	f._bf._base = f._p = (unsigned char *)str;
-	f._bf._size = f._w = n - 1;
-	ret = vfprintf(&f, fmt, ap);
-	*f._p = 0;
+	ret = vsnprintf(str, n, fmt, ap);
 	va_end(ap);
 	return (ret);
 }

@@ -1,3 +1,4 @@
+/* Modified 2026-10-08 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*-
  * Copyright (c) 1990 The Regents of the University of California.
  * All rights reserved.
@@ -35,6 +36,9 @@
 
 #ifndef	_UTIME_H_
 #define	_UTIME_H_
+
+#include <sys/types.h>	/* time_t, which POSIX has <utime.h> define (gnulib's
+			   utime.c in nano 9.2 included it alone) */
 
 struct utimbuf {
 	time_t actime;		/* Access time */

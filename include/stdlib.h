@@ -1,3 +1,4 @@
+/* Modified 2026-10-10 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*	$NetBSD: stdlib.h,v 1.24 1995/03/22 01:08:31 jtc Exp $	*/
 
 /*-
@@ -35,6 +36,14 @@
  *	@(#)stdlib.h	5.13 (Berkeley) 6/4/91
  */
 
+/*
+ * stdlib.h,v
+ *
+ * Revision 1.1  2026/09/12  ChatGPT modifications (JJ)
+ *
+ *    Add mkdtemp() declaration for the public ixemul interface.
+ */
+
 #ifndef _STDLIB_H_
 #define _STDLIB_H_
 #include <machine/ansi.h>
@@ -63,6 +72,12 @@ typedef struct {
 	long rem;		/* remainder */
 } ldiv_t;
 
+/* C99 (libixcompat.a, UP-Term): libarchive 3.8.9 divides with lldiv */
+typedef struct {
+	long long quot;		/* quotient */
+	long long rem;		/* remainder */
+} lldiv_t;
+
 #if !defined(_ANSI_SOURCE)
 typedef struct {
 	quad_t quot;		/* quotient */
@@ -80,11 +95,19 @@ typedef struct {
 
 #define	RAND_MAX	0x7fffffff
 
-#define	MB_CUR_MAX	1	/* XXX */
+/* The longest character in the current LC_CTYPE: 4 in a UTF-8 locale, 1
+ * in the C locale (libixcompat's setlocale, UP-Term). The library itself
+ * (which includes ixemul.h first) has only the C locale. */
+#ifdef _IXEMUL_H_
+#define	MB_CUR_MAX	1
+#else
+#define	MB_CUR_MAX	((size_t)__ixc_mb_cur_max())
+#endif
 
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS
+int	 __ixc_mb_cur_max __P((void));
 void	 abort __P((void));
 int	 abs __P((int));
 int	 atexit __P((void (*)(void)));
@@ -100,16 +123,32 @@ void	 free __P((void *));
 char	*getenv __P((const char *));
 long	 labs __P((long));
 ldiv_t	 ldiv __P((long, long));
+lldiv_t	 lldiv __P((long long, long long));	/* libixcompat.a */
+long long llabs __P((long long));		/* libixcompat.a */
 void	*malloc __P((size_t));
 void	 qsort __P((void *, size_t, size_t,
 	    int (*)(const void *, const void *)));
 int	 rand __P((void));
 void	*realloc __P((void *, size_t));
+void	*reallocarray __P((void *, size_t, size_t));
+#if !defined(_ANSI_SOURCE)
+int	 posix_memalign __P((void **, size_t, size_t));
+char	*mkdtemp __P((char *));
+#endif
 void	 srand __P((unsigned));
 double	 strtod __P((const char *, char **));
 long	 strtol __P((const char *, char **, int));
 unsigned long
 	 strtoul __P((const char *, char **, int));
+long long
+		 strtoll __P((const char *, char **, int));
+unsigned long long
+		 strtoull __P((const char *, char **, int));
+long long
+		 strtonum __P((const char *, long long, long long,
+		     const char **));
+long long
+		 atoll __P((const char *));
 int	 system __P((const char *));
 
 /* these are currently just stubs */
@@ -168,6 +207,10 @@ int	 sradixsort __P((const unsigned char **, int, const unsigned char *,
 char	*initstate __P((unsigned, char *, int));
 long	 random __P((void));
 char	*realpath __P((const char *, char *));
+int	 posix_openpt __P((int));	/* libixcompat.a (UP-Term), compat/pty.c */
+int	 grantpt __P((int));
+int	 unlockpt __P((int));
+char	*ptsname __P((int));
 char	*setstate __P((char *));
 void	 srandom __P((unsigned));
 

@@ -1,3 +1,4 @@
+/* Modified 2026-10-05 by spotUP for UP-Term (ixemul-vtcon); see the git history. */
 /*	$NetBSD: socket.h,v 1.12 1995/03/29 22:10:11 briggs Exp $	*/
 
 /*
@@ -120,6 +121,7 @@ struct	linger {
 #define pseudo_AF_RTIP	22		/* Help Identify RTIP packets */
 #define	AF_IPX		23		/* Novell Internet Protocol */
 #define	AF_SIP		24		/* Simple Internet Protocol */
+#define	AF_INET6	24		/* IPv6 (the BSD value; shares 24 with the unused AF_SIP) */
 #define pseudo_AF_PIP	25		/* Help Identify PIP packets */
 
 #define	AF_MAX		26
@@ -131,10 +133,12 @@ struct	linger {
 /* POSIX names for the types ixemul's calls use: lengths are int here
  * (accept(int, struct sockaddr *, int *)), families a byte (UP-Term:
  * libevent and tmux declare with them) */
-#ifndef _SOCKLEN_T_DECLARED
-#define _SOCKLEN_T_DECLARED
+#if !defined(_IXEMUL_SOCKLEN_T_DEFINED) && !defined(_SOCKLEN_T_DECLARED)
 typedef int socklen_t;
 #endif
+/* 80.1's guard (<netdb.h>, <arpa/inet.h>) and the BSD one ports test */
+#define _IXEMUL_SOCKLEN_T_DEFINED
+#define _SOCKLEN_T_DECLARED
 #ifndef _SA_FAMILY_T_DECLARED
 #define _SA_FAMILY_T_DECLARED
 typedef u_char sa_family_t;
@@ -176,6 +180,7 @@ struct sockproto {
 #define	PF_LOCAL	AF_LOCAL
 #define	PF_UNIX		PF_LOCAL	/* backward compatibility */
 #define	PF_INET		AF_INET
+#define	PF_INET6	AF_INET6
 #define	PF_IMPLINK	AF_IMPLINK
 #define	PF_PUP		AF_PUP
 #define	PF_CHAOS	AF_CHAOS
@@ -316,7 +321,7 @@ struct cmsghdr {
 #define	CMSG_FIRSTHDR(mhdr)	((struct cmsghdr *)(mhdr)->msg_control)
 
 /* the sizes later BSDs name (GNU screen and tmux pass descriptors with
-   them); cmsghdr is 12 bytes, so no padding on the Amiga */
+   them); cmsghdr is 12 bytes, so no padding on the Amiga (UP-Term) */
 #define	__CMSG_ALIGN(n)		(((n) + sizeof(long) - 1) & ~(sizeof(long) - 1))
 #define	CMSG_SPACE(l)		(__CMSG_ALIGN(sizeof(struct cmsghdr)) + __CMSG_ALIGN(l))
 #define	CMSG_LEN(l)		(__CMSG_ALIGN(sizeof(struct cmsghdr)) + (l))
