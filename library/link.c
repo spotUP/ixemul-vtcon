@@ -57,6 +57,14 @@ link (const char *old, const char *new)
       /* the unlock below must not hide why the link failed */
       err = IoErr ();
       __unlock (lock);
+      /* a handler without hard links (FS-UAE host filesys: 236) is
+         EOPNOTSUPP on Unix, so callers like mutt fall back to rename */
+      if (res && (err == ERROR_NOT_IMPLEMENTED || err == ERROR_ACTION_NOT_KNOWN))
+        {
+          syscall (SYS_sigsetmask, omask);
+          errno = EOPNOTSUPP;
+          return -1;
+        }
     }
   else
     err = IoErr ();
