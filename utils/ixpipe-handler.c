@@ -168,12 +168,31 @@ dummy_sighandler ()
 {
 }
 
-jmp_buf jmpbuf;
+/* DOS starts one process for each open IXPIPE: file, all from the same
+   seglist (dn_SegList), so they share the data hunk. A jmp_buf in a global
+   would belong to the process that called setjmp() last, and a signal to any
+   other one would continue on that process's stack. So each process keeps its
+   own on its stack and is found here by its task. */
+struct jump
+{
+  struct jump *next;
+  struct Task *task;
+  jmp_buf buf;
+};
+
+static struct jump *jumps;
 
 void
 panic_sighandler (int sig)
 {
-  longjmp (jmpbuf, sig);
+  struct Task *me = FindTask (0);
+  struct jump *j;
+
+  Forbid ();
+  for (j = jumps; j && j->task != me; j = j->next) ;
+  Permit ();
+  if (j)
+    longjmp (j->buf, sig);
 }
 
 int 
@@ -181,17 +200,29 @@ handler_mainloop (struct DeviceNode *dev_node, struct Process *me, int *errno)
 {
   struct DosPacket *volatile dp = NULL;
   struct MsgPort *our_mp = &me->pr_MsgPort;
+  struct jump jump, **jp;
   int i;
 
+  jump.task = &me->pr_Task;
+  Forbid ();
+  jump.next = jumps;
+  jumps = &jump;
+  Permit ();
+
+  /* Signals that are ignored by default stay ignored: they must not abort a
+     read or write. A handler for SIGWINCH would also make ixemul send us one
+     for each resize of the window. */
   for (i = 1; i < SIGMSG; i++)
-    signal (i, panic_sighandler);
+    if (i != SIGURG && i != SIGCONT && i != SIGCHLD && i != SIGIO
+	&& i != SIGWINCH && i != SIGINFO)
+      signal (i, panic_sighandler);
   /* disable ^C propagation as good as we can... */
   signal (SIGMSG, dummy_sighandler);
      
   /* terminated by ACTION_END, Close() that is */
   for (;;)
     {
-      if ((i = setjmp (jmpbuf)))
+      if ((i = setjmp (jump.buf)))
         {
 	  dprintf ("ixp-$%lx: SIGNAL %ld\n", me, i);
 
@@ -402,6 +433,8 @@ handler_mainloop (struct DeviceNode *dev_node, struct Process *me, int *errno)
 	  dp = NULL;
 	  /* terminates the handler */
 	  Forbid ();
+	  for (jp = &jumps; *jp != &jump; jp = &(*jp)->next) ;
+	  *jp = jump.next;
 	  return 0;
 	  
 	default:
